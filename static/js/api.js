@@ -368,6 +368,13 @@
     preview: (convId) =>
       get(`/api/v1/conversations/${encodeURIComponent(convId)}/preview`,
           { onError: 'null' }),
+    // Canonical runtime config resolution.  Chat actions call this before
+    // sending so the client, headless API, and backend share one merge policy.
+    resolveConfig: (body) =>
+      post('/api/v1/conversations/config/resolve', body || {}),
+    // Canonical persisted conversation-settings resolution.
+    resolveSettings: (body) =>
+      post('/api/v1/conversations/settings/resolve', body || {}),
     patchSettings: (convId, patch) =>
       request(`/api/v1/conversations/${encodeURIComponent(convId)}/settings`,
               { method: 'PATCH', json: patch, parse: 'response', onError: 'null' }),
