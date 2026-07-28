@@ -85,6 +85,63 @@ def _append_to_system_message(messages, text, *, as_separate_block=False):
             messages.insert(0, {'role': 'system', 'content': text.strip()})
 
 
+def _refresh_tail_block(messages, block: str | None, marker: str) -> str:
+    """Place or refresh a volatile reminder block on the last user message."""
+    target_idx = None
+    for i in range(len(messages) - 1, -1, -1):
+        if messages[i].get('role') == 'user':
+            target_idx = i
+            break
+    if target_idx is None:
+        return 'noop'
+
+    content = messages[target_idx].get('content', '')
+    if isinstance(content, str):
+        blocks = [{'type': 'text', 'text': content}]
+    elif isinstance(content, list):
+        blocks = list(content)
+    else:
+        blocks = []
+
+    def _has_marker(candidate) -> bool:
+        """Check if this block is a ToFu-generated system-reminder containing marker.
+
+        Only recognize blocks that are structurally system-reminder wrapped blocks,
+        not arbitrary user text that happens to contain the marker phrase.
+        """
+        if not isinstance(candidate, dict):
+            return False
+        if candidate.get('type') != 'text':
+            return False
+
+        text = candidate.get('text')
+        if not isinstance(text, str):
+            return False
+
+        # Must be wrapped in <system-reminder>...</system-reminder>
+        stripped = text.strip()
+        if not (stripped.startswith('<system-reminder>\n')
+                and stripped.rstrip().endswith('</system-reminder>')):
+            return False
+
+        # And must contain the marker
+        return marker in text
+
+    had_old = any(_has_marker(candidate) for candidate in blocks)
+    if not had_old and block is None:
+        return 'noop'
+
+    new_blocks = [candidate for candidate in blocks
+                  if not _has_marker(candidate)]
+    if block is not None:
+        new_blocks.append({'type': 'text', 'text': block})
+
+    messages[target_idx]['content'] = new_blocks
+    if block is not None:
+        return 'replaced' if had_old else 'added'
+    return 'removed'
+
+
 def _system_text(messages) -> str:
     """Return the plain-text concatenation of the first system message.
 
