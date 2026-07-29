@@ -1,0 +1,37 @@
+{
+  "fixture_version": "off-baseline-v1",
+  "source_baseline_commit": "429de52aa4dbf0b52acc164e58112d99b94cbd6a",
+  "captured_at": "2026-07-29T00:00:00Z",
+  "artifacts": {
+    "prompt_utf8": {
+      "filename": "prompt.bin",
+      "byte_length": 9289,
+      "sha256": "b161ac9db235fd7adbd7f96a5a2aa3da3269e27915598e497ba7dbac825d56f0"
+    },
+    "tool_schema_utf8": {
+      "filename": "tool_schema.bin",
+      "byte_length": 27334,
+      "sha256": "d4ea1636bde72b7cc7bff7fe61c06fa3eecf655536f6c9296d879cb8469199b0"
+    },
+    "l0_output_utf8": {
+      "filename": "l0_output.bin",
+      "byte_length": 1620917,
+      "sha256": "774f8fcdc3ced5be452ef646df90eccff58b870177a42b60aad312fe54c8b76f"
+    },
+    "l1_output_utf8": {
+      "filename": "l1_output.bin",
+      "byte_length": 178046,
+      "sha256": "991d0375ced29ed11b8e5b8a207327e1e6949133d39aa4a2958bca12d13209e0"
+    },
+    "l2_output_utf8": {
+      "filename": "l2_output.bin",
+      "byte_length": 11896,
+      "sha256": "ae2969384c5f535ed735fd6caffe256c789406099b2a0a803913636a0f657c32"
+    },
+    "l3_output_utf8": {
+      "filename": "l3_output.bin",
+      "byte_length": 185063,
+      "sha256": "fbd390707bc2a09946374c08ff24f1896bbb2b2986b199f470d0c209b0320867"
+    }
+  }
+}
