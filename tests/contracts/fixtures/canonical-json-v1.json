@@ -1,0 +1,662 @@
+{
+  "schema_version": "canonical-json-v1",
+  "description": "Frozen, language-agnostic RFC 8785 (JCS) golden fixtures shared by the Telemetry Exporter, the experiment Harness and the Token Observer. Every expected value below is frozen; regenerate only by re-running the oracle recorded under \"oracle\", never from the Python implementation under test. IMPORTANT: the objects in these cases exercise canonicalization and self-hashing ONLY. They deliberately carry no schema_version and no contract enum values, and are NOT valid instances of task-telemetry, experiment-manifest or any other contract schema. Do not copy them as example artifacts.",
+  "source": {
+    "rfc": "RFC 8785 (JSON Canonicalization Scheme)",
+    "url": "https://www.rfc-editor.org/rfc/rfc8785.html",
+    "text_url": "https://www.rfc-editor.org/rfc/rfc8785.txt",
+    "rfc_text_sha256": "63d52294eb0e3f0014174288186d388b4ddbf2c67d1ce8af1d9726eb0c3ab240",
+    "number_table": "RFC 8785 Appendix B, Table 1",
+    "sorting_test_data": "RFC 8785 Section 3.2.3",
+    "primitive_sample": "RFC 8785 Section 3.2.2",
+    "ecmascript": "ECMA-262 Number::toString and QuoteJSONString"
+  },
+  "oracle": {
+    "tool": "node",
+    "version": "v22.22.3",
+    "method": "Keys sorted with the ECMAScript default Array.prototype.sort() comparator (UTF-16 code-unit order, RFC 8785 s3.2.3); scalars serialized with V8 JSON.stringify() (RFC 8785 s3.2.2 defers to ECMAScript); SHA-256 over the UTF-8 bytes. Independent of the Python implementation under test.",
+    "rfc_verbatim_inputs": {
+      "rfc8785_s3_2_2": {
+        "file": "/tmp/rfc_322.json",
+        "sha256": "c6d6e2d047c34dd58e0c9ba6c328e44568f56d41412837c2afec245b02bdfb87"
+      },
+      "rfc8785_s3_2_3": {
+        "file": "/tmp/rfc_323.json",
+        "sha256": "0f7291c1b0a21d3c7b1c8571743571b190d6aa5ca532f8d945c562c517a051aa"
+      }
+    },
+    "script": "// Independent RFC 8785 (JCS) oracle - Node/V8.\n//\n// This is deliberately NOT the Python implementation under test. It leans on\n// two things the RFC itself designates as normative:\n//   * RFC 8785 s3.2.2 defers primitive serialization to ECMAScript's\n//     JSON.stringify(), so V8's own stringifier IS the reference for number\n//     formatting and string escaping.\n//   * RFC 8785 s3.2.3 requires property names sorted as arrays of UTF-16 code\n//     units; ECMAScript's default Array.prototype.sort() comparator compares\n//     strings exactly that way.\n//\n// Inputs are held literally (UTF-8) except for C0 controls, which are built\n// with String.fromCharCode so the source stays a valid, reviewable module.\n\nimport { createHash } from 'node:crypto';\nimport { readFileSync, writeFileSync } from 'node:fs';\n\nconst RFC_URL = 'https://www.rfc-editor.org/rfc/rfc8785.html';\nconst RFC_TXT = '/tmp/rfc8785.txt';\nconst RFC_322 = '/tmp/rfc_322.json'; // verbatim RFC 8785 s3.2.2 sample object\nconst RFC_323 = '/tmp/rfc_323.json'; // verbatim RFC 8785 s3.2.3 sorting test data\n\nconst sha256hex = (buf) => createHash('sha256').update(buf).digest('hex');\n\n// ---- the oracle ---------------------------------------------------------\nfunction canon(v) {\n  if (v === null) return 'null';\n  const t = typeof v;\n  if (t === 'boolean') return v ? 'true' : 'false';\n  if (t === 'number') {\n    if (!Number.isFinite(v)) throw new Error(`non-finite number: ${v}`);\n    return JSON.stringify(v); // ECMAScript Number::toString, per RFC s3.2.2.3\n  }\n  if (t === 'string') return JSON.stringify(v); // ECMA-262 QuoteJSONString, per RFC s3.2.2.2\n  if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';\n  if (t === 'object') {\n    // Default sort() == UTF-16 code-unit ordering, per RFC s3.2.3.\n    const keys = Object.keys(v).sort();\n    return '{' + keys.map((k) => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}';\n  }\n  throw new Error(`unsupported type: ${t}`);\n}\n\nconst canonBuf = (v) => Buffer.from(canon(v), 'utf8');\n\nfunction canonicalCase(name, provenance, input) {\n  const buf = canonBuf(input);\n  return {\n    name,\n    provenance,\n    input,\n    canonical_utf8_hex: buf.toString('hex'),\n    sha256: sha256hex(buf),\n  };\n}\n\nfunction selfHashCase(name, hashField, artifact) {\n  const stripped = { ...artifact };\n  delete stripped[hashField]; // top level only\n  return {\n    name,\n    hash_field: hashField,\n    artifact,\n    stripped_canonical_utf8_hex: canonBuf(stripped).toString('hex'),\n    expected_sha256: sha256hex(canonBuf(stripped)),\n  };\n}\n\n// ---- inputs -------------------------------------------------------------\nconst rfc322Raw = readFileSync(RFC_322);\nconst rfc323Raw = readFileSync(RFC_323);\nconst rfc322 = JSON.parse(rfc322Raw.toString('utf8'));\nconst rfc323 = JSON.parse(rfc323Raw.toString('utf8'));\n\nconst RFC = 'rfc8785-verbatim-input + node-v8-oracle';\nconst DERIVED = 'authored-input + node-v8-oracle';\n\nconst canonical_cases = [\n  canonicalCase('literal_null', DERIVED, null),\n  canonicalCase('literal_true', DERIVED, true),\n  canonicalCase('literal_false', DERIVED, false),\n  canonicalCase('empty_object', DERIVED, {}),\n  canonicalCase('empty_array', DERIVED, []),\n  canonicalCase('empty_string', DERIVED, ''),\n\n  // RFC 8785 s3.2.2 sample object, split so the RFC's own printed expected\n  // fragments apply directly, plus the whole object under full JCS ordering.\n  canonicalCase('rfc8785_s3_2_2_numbers', RFC, rfc322.numbers),\n  canonicalCase('rfc8785_s3_2_2_string', RFC, rfc322.string),\n  canonicalCase('rfc8785_s3_2_2_literals', RFC, rfc322.literals),\n  canonicalCase('rfc8785_s3_2_2_full_object', RFC, rfc322),\n\n  // RFC 8785 s3.2.3 sorting test data (the astral-vs-BMP discriminator:\n  // U+1F600 must sort BEFORE U+FB33 because its lead surrogate is 0xD83D).\n  canonicalCase('rfc8785_s3_2_3_sorting', RFC, rfc323),\n\n  // Escaping: the six short escapes plus other C0 controls as lowercase \\u00xx.\n  canonicalCase('control_chars_escaping', DERIVED,\n    String.fromCharCode(0, 1, 7, 8, 9, 10, 11, 12, 13, 14, 27, 31)),\n  // Quote and backslash escaped; solidus and DEL (U+007F) are NOT escaped.\n  canonicalCase('quote_backslash_solidus_del', DERIVED, 'a\"b\\\\c/de'),\n  // U+0080 is a C1 control but outside U+0000..U+001F -> emitted raw.\n  canonicalCase('c1_control_and_non_ascii_raw', DERIVED,\n    'öéñΩ✓€中文'),\n  // U+2028/U+2029 are raw in JSON (a JS-source hazard only, not a JSON one).\n  canonicalCase('line_and_paragraph_separator_raw', DERIVED, 'a b c'),\n  // Astral plane: emoji, regional-indicator pair, musical symbol.\n  canonicalCase('astral_plane_strings', DERIVED,\n    '\\u{1f600} \\u{1f1e8}\\u{1f1f3} \\u{1d11e}'),\n  // No Unicode normalization: NFC and NFD forms must stay distinct.\n  canonicalCase('no_unicode_normalization', DERIVED,\n    { nfc: 'café', nfd: 'café' }),\n\n  // Key ordering.\n  canonicalCase('key_order_ascii_lexicographic', DERIVED,\n    { b: 1, B: 2, a: 3, A: 4, '': 5, '10': 6, '9': 7, _: 8, '~': 9 }),\n  // U+20AC < U+D83D(lead surrogate of U+1F600) < U+E000 < U+FFFF in UTF-16\n  // code-unit order. Code-POINT order would instead give U+20AC, U+E000,\n  // U+FFFF, U+1F600 - so this case fails any code-point implementation.\n  canonicalCase('key_order_astral_before_high_bmp', DERIVED,\n    { '￿': 1, '\\u{1f600}': 2, '': 3, '€': 4 }),\n  canonicalCase('key_order_prefix_shorter_first', DERIVED,\n    { ab: 1, aa: 2, a: 3, '': 4 }),\n\n  // Recursion: arrays keep order, nested objects still sort.\n  canonicalCase('nested_objects_sorted_arrays_ordered', DERIVED,\n    { z: [{ b: 1, a: 2 }, { d: 3, c: 4 }], a: { y: { x: 1, w: 2 } }, m: [3, 1, 2] }),\n  canonicalCase('array_order_preserved', DERIVED,\n    [3, 1, 2, 'c', 'a', [2, 1], { b: 1, a: 2 }, null, true, false]),\n  canonicalCase('deep_nesting', DERIVED,\n    { l1: { l2: { l3: { l4: { l5: { l6: [{ b: 1, a: [null, { d: 1, c: 2 }] }] } } } } } }),\n\n  // Integer boundaries permitted by RFC 8785 Appendix B note (1).\n  canonicalCase('integer_boundaries', DERIVED,\n    [0, 1, -1, 9007199254740991, -9007199254740991]),\n\n  // A composite object mixing every JSON type at several depths. Field names\n  // are deliberately generic: this exercises canonicalization only and is NOT\n  // an instance of any contract schema.\n  canonicalCase('composite_mixed_types', DERIVED, {\n    fixture_kind: 'canonicalization-only',\n    identifier: '01J8Z9QK7N4T2V6XW3B5H0RCD1',\n    label: 'zeta',\n    ordinal: 1,\n    ratio: 4.5,\n    flag: false,\n    absent: null,\n    timestamp_like: '2026-07-29T07:15:42.123456Z',\n    counts: { gamma: 128000, alpha: 4096, beta: 0 },\n    entries: [\n      { seq: 2, kind: 'second', size: 20480 },\n      { seq: 1, kind: 'first', size: 0 },\n    ],\n  }),\n];\n\n// RFC 8785 Appendix B, Table 1 - transcribed verbatim. expected_json === null\n// means the value is out of range for JSON and MUST be rejected (RFC note 3).\nconst ecmascript_number_cases = [\n  ['0000000000000000', '0', 'Zero'],\n  ['8000000000000000', '0', 'Minus zero'],\n  ['0000000000000001', '5e-324', 'Min pos number'],\n  ['8000000000000001', '-5e-324', 'Min neg number'],\n  ['7fefffffffffffff', '1.7976931348623157e+308', 'Max pos number'],\n  ['ffefffffffffffff', '-1.7976931348623157e+308', 'Max neg number'],\n  ['4340000000000000', '9007199254740992', 'Max pos int'],\n  ['c340000000000000', '-9007199254740992', 'Max neg int'],\n  ['4430000000000000', '295147905179352830000', '~2**68'],\n  ['7fffffffffffffff', null, 'NaN - must be rejected'],\n  ['7ff0000000000000', null, 'Infinity - must be rejected'],\n  ['44b52d02c7e14af5', '9.999999999999997e+22', ''],\n  ['44b52d02c7e14af6', '1e+23', ''],\n  ['44b52d02c7e14af7', '1.0000000000000001e+23', ''],\n  ['444b1ae4d6e2ef4e', '999999999999999700000', ''],\n  ['444b1ae4d6e2ef4f', '999999999999999900000', ''],\n  ['444b1ae4d6e2ef50', '1e+21', ''],\n  ['3eb0c6f7a0b5ed8c', '9.999999999999997e-7', ''],\n  ['3eb0c6f7a0b5ed8d', '0.000001', ''],\n  ['41b3de4355555553', '333333333.3333332', ''],\n  ['41b3de4355555554', '333333333.33333325', ''],\n  ['41b3de4355555555', '333333333.3333333', ''],\n  ['41b3de4355555556', '333333333.3333334', ''],\n  ['41b3de4355555557', '333333333.33333343', ''],\n  ['becbf647612f3696', '-0.0000033333333333333333', ''],\n  ['43143ff3c1cb0959', '1424953923781206.2', 'Round to even'],\n].map(([ieee754_hex, expected_json, comment]) => {\n  // Cross-check every row against V8 itself, so a transcription typo in the\n  // table above cannot silently enter the frozen fixture.\n  const value = Buffer.from(ieee754_hex, 'hex').readDoubleBE(0);\n  if (expected_json !== null) {\n    const v8 = JSON.stringify(value);\n    if (v8 !== expected_json) {\n      throw new Error(`row ${ieee754_hex}: RFC says ${expected_json}, V8 says ${v8}`);\n    }\n  } else if (Number.isFinite(value)) {\n    throw new Error(`row ${ieee754_hex} expected non-finite, got ${value}`);\n  }\n  return { ieee754_hex, expected_json, comment };\n});\n\n// Authored doubles pinning the ECMAScript Number::toString formatting\n// thresholds (decimal below 1e21, exponential at/above it; decimal down to\n// 1e-6, exponential below it) and integral-valued floats. Carried as IEEE-754\n// hex so no value is lost to fixture round-tripping - notably -0.\nconst additional_number_cases = [\n  [-0, 'negative zero -> \"0\"'],\n  [0.1, 'classic binary-fraction repr'],\n  [1.5, ''],\n  [-1.5, ''],\n  [4, 'integral float -> no \".0\"'],\n  [100, 'integral float -> no \".0\"'],\n  [1e20, 'below 1e21 -> decimal form'],\n  [1e21, 'at 1e21 -> exponential form'],\n  [1e-6, 'at 1e-6 -> decimal form'],\n  [1e-7, 'below 1e-6 -> exponential form'],\n  [1.7976931348623157e308, 'max double'],\n  [5e-324, 'min subnormal'],\n  [9007199254740992, '2**53 as a double'],\n  [9007199254740994, '2**53+2 as a double'],\n].map(([value, comment]) => {\n  const buf = Buffer.alloc(8);\n  buf.writeDoubleBE(value, 0);\n  return {\n    ieee754_hex: buf.toString('hex'),\n    expected_json: JSON.stringify(value),\n    comment,\n  };\n});\n\nconst self_hash_cases = [\n  // These artifacts exercise the self-hash rule only. They intentionally carry\n  // no schema_version and no contract enum values, so no downstream component\n  // can mistake them for valid Telemetry or Manifest instances.\n  selfHashCase('content_sha256_present', 'content_sha256', {\n    fixture_kind: 'canonicalization-only',\n    identifier: '01J8Z9QK7N4T2V6XW3B5H0RCD1',\n    content_sha256: '0'.repeat(64),\n    counts: { alpha: 10, beta: 20 },\n    z_last: true,\n  }),\n  selfHashCase('content_sha256_absent', 'content_sha256', {\n    fixture_kind: 'canonicalization-only',\n    identifier: '01J8Z9QK7N4T2V6XW3B5H0RCD1',\n    counts: { alpha: 10, beta: 20 },\n    z_last: true,\n  }),\n  selfHashCase('manifest_sha256_present', 'manifest_sha256', {\n    fixture_kind: 'canonicalization-only',\n    identifier: 'zeta-001',\n    label: 'gamma',\n    ordinal: 7,\n    nested: { alpha: 1 },\n    manifest_sha256: 'f'.repeat(64),\n  }),\n  // A nested field with the SAME name must still take part in the hash.\n  selfHashCase('nested_same_key_still_hashed', 'content_sha256', {\n    content_sha256: 'a'.repeat(64),\n    payload: { content_sha256: 'b'.repeat(64), value: 1 },\n    artifacts: [{ content_sha256: 'c'.repeat(64) }],\n  }),\n  // Same artifact, two different hash fields -> two different digests.\n  selfHashCase('both_fields_exclude_content_only', 'content_sha256', {\n    content_sha256: '1'.repeat(64),\n    manifest_sha256: '2'.repeat(64),\n    label: 'zeta',\n  }),\n  selfHashCase('both_fields_exclude_manifest_only', 'manifest_sha256', {\n    content_sha256: '1'.repeat(64),\n    manifest_sha256: '2'.repeat(64),\n    label: 'zeta',\n  }),\n  selfHashCase('unicode_keys_artifact', 'content_sha256', {\n    content_sha256: '3'.repeat(64),\n    '￿': 1,\n    '\\u{1f600}': 2,\n    '€': 3,\n    note: '中文 café',\n  }),\n];\n\n// ---- emit ---------------------------------------------------------------\nconst fixture = {\n  schema_version: 'canonical-json-v1',\n  description:\n    'Frozen, language-agnostic RFC 8785 (JCS) golden fixtures shared by the '\n    + 'Telemetry Exporter, the experiment Harness and the Token Observer. '\n    + 'Every expected value below is frozen; regenerate only by re-running the '\n    + 'oracle recorded under \"oracle\", never from the Python implementation '\n    + 'under test. IMPORTANT: the objects in these cases exercise '\n    + 'canonicalization and self-hashing ONLY. They deliberately carry no '\n    + 'schema_version and no contract enum values, and are NOT valid instances '\n    + 'of task-telemetry, experiment-manifest or any other contract schema. '\n    + 'Do not copy them as example artifacts.',\n  source: {\n    rfc: 'RFC 8785 (JSON Canonicalization Scheme)',\n    url: RFC_URL,\n    text_url: 'https://www.rfc-editor.org/rfc/rfc8785.txt',\n    rfc_text_sha256: sha256hex(readFileSync(RFC_TXT)),\n    number_table: 'RFC 8785 Appendix B, Table 1',\n    sorting_test_data: 'RFC 8785 Section 3.2.3',\n    primitive_sample: 'RFC 8785 Section 3.2.2',\n    ecmascript: 'ECMA-262 Number::toString and QuoteJSONString',\n  },\n  oracle: {\n    tool: 'node',\n    version: process.version,\n    method:\n      'Keys sorted with the ECMAScript default Array.prototype.sort() '\n      + 'comparator (UTF-16 code-unit order, RFC 8785 s3.2.3); scalars '\n      + 'serialized with V8 JSON.stringify() (RFC 8785 s3.2.2 defers to '\n      + 'ECMAScript); SHA-256 over the UTF-8 bytes. Independent of the Python '\n      + 'implementation under test.',\n    rfc_verbatim_inputs: {\n      rfc8785_s3_2_2: { file: RFC_322, sha256: sha256hex(rfc322Raw) },\n      rfc8785_s3_2_3: { file: RFC_323, sha256: sha256hex(rfc323Raw) },\n    },\n    script: readFileSync(process.argv[1], 'utf8'),\n  },\n  canonical_cases,\n  ecmascript_number_cases,\n  additional_number_cases,\n  self_hash_cases,\n};\n\nconst out = process.argv[2];\nwriteFileSync(out, JSON.stringify(fixture, null, 2) + '\\n');\nconsole.log(`wrote ${out}`);\nconsole.log(\n  `canonical_cases=${canonical_cases.length} `\n  + `number_cases=${ecmascript_number_cases.length} `\n  + `self_hash_cases=${self_hash_cases.length}`,\n);\n"
+  },
+  "canonical_cases": [
+    {
+      "name": "literal_null",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": null,
+      "canonical_utf8_hex": "6e756c6c",
+      "sha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+    },
+    {
+      "name": "literal_true",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": true,
+      "canonical_utf8_hex": "74727565",
+      "sha256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+    },
+    {
+      "name": "literal_false",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": false,
+      "canonical_utf8_hex": "66616c7365",
+      "sha256": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
+    },
+    {
+      "name": "empty_object",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": {},
+      "canonical_utf8_hex": "7b7d",
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "name": "empty_array",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": [],
+      "canonical_utf8_hex": "5b5d",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "name": "empty_string",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": "",
+      "canonical_utf8_hex": "2222",
+      "sha256": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126"
+    },
+    {
+      "name": "rfc8785_s3_2_2_numbers",
+      "provenance": "rfc8785-verbatim-input + node-v8-oracle",
+      "input": [
+        333333333.3333333,
+        1e+30,
+        4.5,
+        0.002,
+        1e-27
+      ],
+      "canonical_utf8_hex": "5b3333333333333333332e333333333333332c31652b33302c342e352c302e3030322c31652d32375d",
+      "sha256": "7c6bc86d861387d823ae596b79ca0b26567dddc22a77acb1f4e06d441f555adf"
+    },
+    {
+      "name": "rfc8785_s3_2_2_string",
+      "provenance": "rfc8785-verbatim-input + node-v8-oracle",
+      "input": "€$\u000f\nA'B\"\\\\\"/",
+      "canonical_utf8_hex": "22e282ac245c75303030665c6e4127425c225c5c5c5c5c222f22",
+      "sha256": "48caa679d7f31885aac4a400aa52732f9b304c1a417dfa6e75631e81ca2f785c"
+    },
+    {
+      "name": "rfc8785_s3_2_2_literals",
+      "provenance": "rfc8785-verbatim-input + node-v8-oracle",
+      "input": [
+        null,
+        true,
+        false
+      ],
+      "canonical_utf8_hex": "5b6e756c6c2c747275652c66616c73655d",
+      "sha256": "37257214f22b92121c5ff4d7e29ed2d31b3f1129ee698e96e581ec05cb2e3cf7"
+    },
+    {
+      "name": "rfc8785_s3_2_2_full_object",
+      "provenance": "rfc8785-verbatim-input + node-v8-oracle",
+      "input": {
+        "numbers": [
+          333333333.3333333,
+          1e+30,
+          4.5,
+          0.002,
+          1e-27
+        ],
+        "string": "€$\u000f\nA'B\"\\\\\"/",
+        "literals": [
+          null,
+          true,
+          false
+        ]
+      },
+      "canonical_utf8_hex": "7b226c69746572616c73223a5b6e756c6c2c747275652c66616c73655d2c226e756d62657273223a5b3333333333333333332e333333333333332c31652b33302c342e352c302e3030322c31652d32375d2c22737472696e67223a22e282ac245c75303030665c6e4127425c225c5c5c5c5c222f227d",
+      "sha256": "2d5e01a318d0f0879ab568c4be289c8b1f64ef8921a53c6277d5e069978baacb"
+    },
+    {
+      "name": "rfc8785_s3_2_3_sorting",
+      "provenance": "rfc8785-verbatim-input + node-v8-oracle",
+      "input": {
+        "1": "One",
+        "€": "Euro Sign",
+        "\r": "Carriage Return",
+        "דּ": "Hebrew Letter Dalet With Dagesh",
+        "😀": "Emoji: Grinning Face",
+        "": "Control",
+        "ö": "Latin Small Letter O With Diaeresis"
+      },
+      "canonical_utf8_hex": "7b225c72223a2243617272696167652052657475726e222c2231223a224f6e65222c22c280223a22436f6e74726f6c222c22c3b6223a224c6174696e20536d616c6c204c6574746572204f205769746820446961657265736973222c22e282ac223a224575726f205369676e222c22f09f9880223a22456d6f6a693a204772696e6e696e672046616365222c22efacb3223a22486562726577204c65747465722044616c6574205769746820446167657368227d",
+      "sha256": "5e321556d22018a9656991a9e94f77ec175fa193e52a2429d312f8419ec8b08c"
+    },
+    {
+      "name": "control_chars_escaping",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": "\u0000\u0001\u0007\b\t\n\u000b\f\r\u000e\u001b\u001f",
+      "canonical_utf8_hex": "225c75303030305c75303030315c75303030375c625c745c6e5c75303030625c665c725c75303030655c75303031625c753030316622",
+      "sha256": "c48eaeb3fde34fdc1cb6d9975d0d1cf5b0d3c78a3543b0b405c03dad82684e8d"
+    },
+    {
+      "name": "quote_backslash_solidus_del",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": "a\"b\\c/de",
+      "canonical_utf8_hex": "22615c22625c5c632f647f6522",
+      "sha256": "4eb79d8d7e9e0b2d7bb4f805edb3c766ced0221d22030a67fdce221f84d856fc"
+    },
+    {
+      "name": "c1_control_and_non_ascii_raw",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": "öéñΩ✓€中文",
+      "canonical_utf8_hex": "22c280c3b6c3a9c3b1cea9e29c93e282ace4b8ade6968722",
+      "sha256": "0bd1badb221d2a4ef53364a69122b6a2231c7585d2c612afdeccd24071a02c24"
+    },
+    {
+      "name": "line_and_paragraph_separator_raw",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": "a b c",
+      "canonical_utf8_hex": "2261e280a862e280a96322",
+      "sha256": "18c6bee2c10cadf5dec772e4b216f9060a21814a302ce989e183178afcf43e1a"
+    },
+    {
+      "name": "astral_plane_strings",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": "😀 🇨🇳 𝄞",
+      "canonical_utf8_hex": "22f09f988020f09f87a8f09f87b320f09d849e22",
+      "sha256": "84c581442e266d6d97a319ef7012cf8940f05d316251844a65643a9248fb96cb"
+    },
+    {
+      "name": "no_unicode_normalization",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": {
+        "nfc": "café",
+        "nfd": "café"
+      },
+      "canonical_utf8_hex": "7b226e6663223a22636166c3a9222c226e6664223a2263616665cc81227d",
+      "sha256": "cc673dfe566ccf77bd1d7472865fdbd6e97e0f0b1976615dbc4af1a4037cabfc"
+    },
+    {
+      "name": "key_order_ascii_lexicographic",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": {
+        "9": 7,
+        "10": 6,
+        "b": 1,
+        "B": 2,
+        "a": 3,
+        "A": 4,
+        "": 5,
+        "_": 8,
+        "~": 9
+      },
+      "canonical_utf8_hex": "7b22223a352c223130223a362c2239223a372c2241223a342c2242223a322c225f223a382c2261223a332c2262223a312c227e223a397d",
+      "sha256": "2f4244f404820ad4e997ed4efcc0b6713393e9949f98b5fec498abe87093a078"
+    },
+    {
+      "name": "key_order_astral_before_high_bmp",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": {
+        "￿": 1,
+        "😀": 2,
+        "": 3,
+        "€": 4
+      },
+      "canonical_utf8_hex": "7b22e282ac223a342c22f09f9880223a322c22ee8080223a332c22efbfbf223a317d",
+      "sha256": "73a83ab8d7b63b8a5308f38f9588637b5841679b6d7842717abad8332f4fc338"
+    },
+    {
+      "name": "key_order_prefix_shorter_first",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": {
+        "ab": 1,
+        "aa": 2,
+        "a": 3,
+        "": 4
+      },
+      "canonical_utf8_hex": "7b22223a342c2261223a332c226161223a322c226162223a317d",
+      "sha256": "7db38e9311a3f88b0672e48e206d556d718c248547b8bcd74aa37974436ad4ad"
+    },
+    {
+      "name": "nested_objects_sorted_arrays_ordered",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": {
+        "z": [
+          {
+            "b": 1,
+            "a": 2
+          },
+          {
+            "d": 3,
+            "c": 4
+          }
+        ],
+        "a": {
+          "y": {
+            "x": 1,
+            "w": 2
+          }
+        },
+        "m": [
+          3,
+          1,
+          2
+        ]
+      },
+      "canonical_utf8_hex": "7b2261223a7b2279223a7b2277223a322c2278223a317d7d2c226d223a5b332c312c325d2c227a223a5b7b2261223a322c2262223a317d2c7b2263223a342c2264223a337d5d7d",
+      "sha256": "68ce2220437cc268116aed6b69a40a15efe6b1caff63aa841cd7ee196c2af70d"
+    },
+    {
+      "name": "array_order_preserved",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": [
+        3,
+        1,
+        2,
+        "c",
+        "a",
+        [
+          2,
+          1
+        ],
+        {
+          "b": 1,
+          "a": 2
+        },
+        null,
+        true,
+        false
+      ],
+      "canonical_utf8_hex": "5b332c312c322c2263222c2261222c5b322c315d2c7b2261223a322c2262223a317d2c6e756c6c2c747275652c66616c73655d",
+      "sha256": "09ffdd786045429ab475be71b5675b0a4eb745a190a9946b672e56c53273f197"
+    },
+    {
+      "name": "deep_nesting",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": {
+        "l1": {
+          "l2": {
+            "l3": {
+              "l4": {
+                "l5": {
+                  "l6": [
+                    {
+                      "b": 1,
+                      "a": [
+                        null,
+                        {
+                          "d": 1,
+                          "c": 2
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "canonical_utf8_hex": "7b226c31223a7b226c32223a7b226c33223a7b226c34223a7b226c35223a7b226c36223a5b7b2261223a5b6e756c6c2c7b2263223a322c2264223a317d5d2c2262223a317d5d7d7d7d7d7d7d",
+      "sha256": "afed81d03227c8d9ac4c76f495ee9028ec16376adefd2918d4036544ea4b8f87"
+    },
+    {
+      "name": "integer_boundaries",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": [
+        0,
+        1,
+        -1,
+        9007199254740991,
+        -9007199254740991
+      ],
+      "canonical_utf8_hex": "5b302c312c2d312c393030373139393235343734303939312c2d393030373139393235343734303939315d",
+      "sha256": "3fb2e7f7f27e956bb936d78c13514cd21af6c7b32d370de937ceafbd01005d88"
+    },
+    {
+      "name": "composite_mixed_types",
+      "provenance": "authored-input + node-v8-oracle",
+      "input": {
+        "fixture_kind": "canonicalization-only",
+        "identifier": "01J8Z9QK7N4T2V6XW3B5H0RCD1",
+        "label": "zeta",
+        "ordinal": 1,
+        "ratio": 4.5,
+        "flag": false,
+        "absent": null,
+        "timestamp_like": "2026-07-29T07:15:42.123456Z",
+        "counts": {
+          "gamma": 128000,
+          "alpha": 4096,
+          "beta": 0
+        },
+        "entries": [
+          {
+            "seq": 2,
+            "kind": "second",
+            "size": 20480
+          },
+          {
+            "seq": 1,
+            "kind": "first",
+            "size": 0
+          }
+        ]
+      },
+      "canonical_utf8_hex": "7b22616273656e74223a6e756c6c2c22636f756e7473223a7b22616c706861223a343039362c2262657461223a302c2267616d6d61223a3132383030307d2c22656e7472696573223a5b7b226b696e64223a227365636f6e64222c22736571223a322c2273697a65223a32303438307d2c7b226b696e64223a226669727374222c22736571223a312c2273697a65223a307d5d2c22666978747572655f6b696e64223a2263616e6f6e6963616c697a6174696f6e2d6f6e6c79222c22666c6167223a66616c73652c226964656e746966696572223a2230314a385a39514b374e34543256365857334235483052434431222c226c6162656c223a227a657461222c226f7264696e616c223a312c22726174696f223a342e352c2274696d657374616d705f6c696b65223a22323032362d30372d32395430373a31353a34322e3132333435365a227d",
+      "sha256": "cdd8be6ef314f56125f2705502590f7e4aa7b217499c3795eb9ae68efc6ce8cb"
+    }
+  ],
+  "ecmascript_number_cases": [
+    {
+      "ieee754_hex": "0000000000000000",
+      "expected_json": "0",
+      "comment": "Zero"
+    },
+    {
+      "ieee754_hex": "8000000000000000",
+      "expected_json": "0",
+      "comment": "Minus zero"
+    },
+    {
+      "ieee754_hex": "0000000000000001",
+      "expected_json": "5e-324",
+      "comment": "Min pos number"
+    },
+    {
+      "ieee754_hex": "8000000000000001",
+      "expected_json": "-5e-324",
+      "comment": "Min neg number"
+    },
+    {
+      "ieee754_hex": "7fefffffffffffff",
+      "expected_json": "1.7976931348623157e+308",
+      "comment": "Max pos number"
+    },
+    {
+      "ieee754_hex": "ffefffffffffffff",
+      "expected_json": "-1.7976931348623157e+308",
+      "comment": "Max neg number"
+    },
+    {
+      "ieee754_hex": "4340000000000000",
+      "expected_json": "9007199254740992",
+      "comment": "Max pos int"
+    },
+    {
+      "ieee754_hex": "c340000000000000",
+      "expected_json": "-9007199254740992",
+      "comment": "Max neg int"
+    },
+    {
+      "ieee754_hex": "4430000000000000",
+      "expected_json": "295147905179352830000",
+      "comment": "~2**68"
+    },
+    {
+      "ieee754_hex": "7fffffffffffffff",
+      "expected_json": null,
+      "comment": "NaN - must be rejected"
+    },
+    {
+      "ieee754_hex": "7ff0000000000000",
+      "expected_json": null,
+      "comment": "Infinity - must be rejected"
+    },
+    {
+      "ieee754_hex": "44b52d02c7e14af5",
+      "expected_json": "9.999999999999997e+22",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "44b52d02c7e14af6",
+      "expected_json": "1e+23",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "44b52d02c7e14af7",
+      "expected_json": "1.0000000000000001e+23",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "444b1ae4d6e2ef4e",
+      "expected_json": "999999999999999700000",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "444b1ae4d6e2ef4f",
+      "expected_json": "999999999999999900000",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "444b1ae4d6e2ef50",
+      "expected_json": "1e+21",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "3eb0c6f7a0b5ed8c",
+      "expected_json": "9.999999999999997e-7",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "3eb0c6f7a0b5ed8d",
+      "expected_json": "0.000001",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "41b3de4355555553",
+      "expected_json": "333333333.3333332",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "41b3de4355555554",
+      "expected_json": "333333333.33333325",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "41b3de4355555555",
+      "expected_json": "333333333.3333333",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "41b3de4355555556",
+      "expected_json": "333333333.3333334",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "41b3de4355555557",
+      "expected_json": "333333333.33333343",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "becbf647612f3696",
+      "expected_json": "-0.0000033333333333333333",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "43143ff3c1cb0959",
+      "expected_json": "1424953923781206.2",
+      "comment": "Round to even"
+    }
+  ],
+  "additional_number_cases": [
+    {
+      "ieee754_hex": "8000000000000000",
+      "expected_json": "0",
+      "comment": "negative zero -> \"0\""
+    },
+    {
+      "ieee754_hex": "3fb999999999999a",
+      "expected_json": "0.1",
+      "comment": "classic binary-fraction repr"
+    },
+    {
+      "ieee754_hex": "3ff8000000000000",
+      "expected_json": "1.5",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "bff8000000000000",
+      "expected_json": "-1.5",
+      "comment": ""
+    },
+    {
+      "ieee754_hex": "4010000000000000",
+      "expected_json": "4",
+      "comment": "integral float -> no \".0\""
+    },
+    {
+      "ieee754_hex": "4059000000000000",
+      "expected_json": "100",
+      "comment": "integral float -> no \".0\""
+    },
+    {
+      "ieee754_hex": "4415af1d78b58c40",
+      "expected_json": "100000000000000000000",
+      "comment": "below 1e21 -> decimal form"
+    },
+    {
+      "ieee754_hex": "444b1ae4d6e2ef50",
+      "expected_json": "1e+21",
+      "comment": "at 1e21 -> exponential form"
+    },
+    {
+      "ieee754_hex": "3eb0c6f7a0b5ed8d",
+      "expected_json": "0.000001",
+      "comment": "at 1e-6 -> decimal form"
+    },
+    {
+      "ieee754_hex": "3e7ad7f29abcaf48",
+      "expected_json": "1e-7",
+      "comment": "below 1e-6 -> exponential form"
+    },
+    {
+      "ieee754_hex": "7fefffffffffffff",
+      "expected_json": "1.7976931348623157e+308",
+      "comment": "max double"
+    },
+    {
+      "ieee754_hex": "0000000000000001",
+      "expected_json": "5e-324",
+      "comment": "min subnormal"
+    },
+    {
+      "ieee754_hex": "4340000000000000",
+      "expected_json": "9007199254740992",
+      "comment": "2**53 as a double"
+    },
+    {
+      "ieee754_hex": "4340000000000001",
+      "expected_json": "9007199254740994",
+      "comment": "2**53+2 as a double"
+    }
+  ],
+  "self_hash_cases": [
+    {
+      "name": "content_sha256_present",
+      "hash_field": "content_sha256",
+      "artifact": {
+        "fixture_kind": "canonicalization-only",
+        "identifier": "01J8Z9QK7N4T2V6XW3B5H0RCD1",
+        "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "counts": {
+          "alpha": 10,
+          "beta": 20
+        },
+        "z_last": true
+      },
+      "stripped_canonical_utf8_hex": "7b22636f756e7473223a7b22616c706861223a31302c2262657461223a32307d2c22666978747572655f6b696e64223a2263616e6f6e6963616c697a6174696f6e2d6f6e6c79222c226964656e746966696572223a2230314a385a39514b374e34543256365857334235483052434431222c227a5f6c617374223a747275657d",
+      "expected_sha256": "f582569ebd7fd9c2672669ee1265223df0a702599d135925460fead647c8ea0b"
+    },
+    {
+      "name": "content_sha256_absent",
+      "hash_field": "content_sha256",
+      "artifact": {
+        "fixture_kind": "canonicalization-only",
+        "identifier": "01J8Z9QK7N4T2V6XW3B5H0RCD1",
+        "counts": {
+          "alpha": 10,
+          "beta": 20
+        },
+        "z_last": true
+      },
+      "stripped_canonical_utf8_hex": "7b22636f756e7473223a7b22616c706861223a31302c2262657461223a32307d2c22666978747572655f6b696e64223a2263616e6f6e6963616c697a6174696f6e2d6f6e6c79222c226964656e746966696572223a2230314a385a39514b374e34543256365857334235483052434431222c227a5f6c617374223a747275657d",
+      "expected_sha256": "f582569ebd7fd9c2672669ee1265223df0a702599d135925460fead647c8ea0b"
+    },
+    {
+      "name": "manifest_sha256_present",
+      "hash_field": "manifest_sha256",
+      "artifact": {
+        "fixture_kind": "canonicalization-only",
+        "identifier": "zeta-001",
+        "label": "gamma",
+        "ordinal": 7,
+        "nested": {
+          "alpha": 1
+        },
+        "manifest_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "stripped_canonical_utf8_hex": "7b22666978747572655f6b696e64223a2263616e6f6e6963616c697a6174696f6e2d6f6e6c79222c226964656e746966696572223a227a6574612d303031222c226c6162656c223a2267616d6d61222c226e6573746564223a7b22616c706861223a317d2c226f7264696e616c223a377d",
+      "expected_sha256": "00e3c4471f480f459b53fd225e4c781841bfdc385ba5f4bea361b69f36246d9c"
+    },
+    {
+      "name": "nested_same_key_still_hashed",
+      "hash_field": "content_sha256",
+      "artifact": {
+        "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "payload": {
+          "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "value": 1
+        },
+        "artifacts": [
+          {
+            "content_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        ]
+      },
+      "stripped_canonical_utf8_hex": "7b22617274696661637473223a5b7b22636f6e74656e745f736861323536223a2263636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363227d5d2c227061796c6f6164223a7b22636f6e74656e745f736861323536223a2262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262222c2276616c7565223a317d7d",
+      "expected_sha256": "fedb8e9e1a57ccd032c857867201c74c00d9e34ae8e07accd2a2aa032f82d351"
+    },
+    {
+      "name": "both_fields_exclude_content_only",
+      "hash_field": "content_sha256",
+      "artifact": {
+        "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "label": "zeta"
+      },
+      "stripped_canonical_utf8_hex": "7b226c6162656c223a227a657461222c226d616e69666573745f736861323536223a2232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232227d",
+      "expected_sha256": "a6f96c3c049cb69ab911968e049bd3cdcc8821c92adcd8b29f9839e46a3c1f0f"
+    },
+    {
+      "name": "both_fields_exclude_manifest_only",
+      "hash_field": "manifest_sha256",
+      "artifact": {
+        "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "manifest_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "label": "zeta"
+      },
+      "stripped_canonical_utf8_hex": "7b22636f6e74656e745f736861323536223a2231313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131222c226c6162656c223a227a657461227d",
+      "expected_sha256": "4284cbee8775bcf7fdd69b570b81398dfdb65d31d60afef0bf244d97aeb2106a"
+    },
+    {
+      "name": "unicode_keys_artifact",
+      "hash_field": "content_sha256",
+      "artifact": {
+        "content_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "￿": 1,
+        "😀": 2,
+        "€": 3,
+        "note": "中文 café"
+      },
+      "stripped_canonical_utf8_hex": "7b226e6f7465223a22e4b8ade6968720636166c3a9222c22e282ac223a332c22f09f9880223a322c22efbfbf223a317d",
+      "expected_sha256": "7ae657c810bca325985b5b1825bfc8f20c210da8edfd44db749d0b37fcf73b6c"
+    }
+  ]
+}
