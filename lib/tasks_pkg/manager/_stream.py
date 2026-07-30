@@ -56,6 +56,17 @@ def stream_llm_response(task, body, tag='', on_tool_call_ready=None):
     """
     pfx = f'[Task {task["id"][:8]}][{tag}]'
     model = body.get('model', '?')
+    # ★ TOOL-SCHEMA SIGNATURE (FINDING-001-09) — computed HERE, at entry,
+    #   BEFORE the first dispatch and BEFORE add_cache_breakpoints
+    #   (downstream in lib/llm/_sse_core) strips/re-adds cache_control on
+    #   body['tools'] in place. The usage-cache record at stream completion
+    #   must price the PRISTINE schema so the next round's signature gate
+    #   compares raw-with-raw; signing the post-dispatch body['tools']
+    #   (possibly cache_control-annotated) would poison every later hit.
+    from lib.token_counter.usage_cache import (
+        tool_schema_signature as _tool_schema_signature,
+    )
+    _tool_schema_sig = _tool_schema_signature(body.get('tools'))
     # ★ SESSION-STABLE TTL LATCH — single chokepoint guarantee. Every
     #   task-based LLM send flows through here, so stamp the task id on the body
     #   unconditionally (only when absent — never clobber a call site that set
@@ -405,6 +416,7 @@ def stream_llm_response(task, body, tag='', on_tool_call_ready=None):
                 model=model,
                 message_count=len(body.get('messages') or []),
                 messages=body.get('messages'),
+                tool_schema_sig=_tool_schema_sig,
             )
     except Exception as e:
         # Usage-cache is a best-effort optimisation — never let a bug

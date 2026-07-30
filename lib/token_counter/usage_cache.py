@@ -26,6 +26,8 @@ caller should invalidate via ``invalidate(conv_id)``.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import time
 from dataclasses import dataclass
@@ -37,6 +39,51 @@ from .base import TokenCounter, iter_message_texts
 from .config import USAGE_CACHE_TTL_SEC
 
 logger = get_logger(__name__)
+
+
+def _strip_cache_control(tools: Any) -> Any:
+    """Drop ``cache_control`` ONLY at its wire location — the per-tool
+    ``function`` dict, where ``add_cache_breakpoints`` annotates (and its
+    Phase 0 strips) the SHARED list in place after dispatch. The same
+    schema can therefore arrive pristine or annotated; both must hash
+    identically. Anything deeper — e.g. a parameter PROPERTY literally
+    named ``cache_control`` — is real schema content and stays signed
+    (3rd re-review P2)."""
+    if not isinstance(tools, list):
+        return tools
+    normalized = []
+    for tool in tools:
+        if (isinstance(tool, dict)
+                and isinstance(tool.get('function'), dict)
+                and 'cache_control' in tool['function']):
+            tool = {**tool,
+                    'function': {k: v for k, v in tool['function'].items()
+                                 if k != 'cache_control'}}
+        normalized.append(tool)
+    return normalized
+
+
+def tool_schema_signature(tools: Any) -> Optional[str]:
+    """SHA-256 signature of a tool-schema list (FINDING-001-09).
+
+    Canonical JSON form: order-sensitive ACROSS the tool list, content-
+    sensitive, dict-key-order INSENSITIVE (``sort_keys``), with ``None``
+    and ``[]`` equivalent (both hash the empty list). Transient
+    ``cache_control`` markers are normalized away first — they are wire
+    metadata added by ``add_cache_breakpoints``, not schema content.
+    Returns ``None`` when the schema cannot be canonicalized — callers
+    must treat that as "no trustworthy signature" and refuse the cache
+    hit. Never raises.
+    """
+    try:
+        blob = json.dumps(_strip_cache_control(tools or []), sort_keys=True,
+                          ensure_ascii=False, separators=(',', ':'))
+        # NOTE: the encode MUST live inside the try — json.dumps emits lone
+        # surrogates raw (no validation), so a user-supplied schema carrying
+        # e.g. '\ud800' dumps fine but raises UnicodeEncodeError here.
+        return hashlib.sha256(blob.encode('utf-8')).hexdigest()
+    except Exception:
+        return None
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -54,6 +101,10 @@ class _UsageEntry:
     # Signature of the tail (role + first 120 chars of content) so we
     # can detect whether the tail changed vs. just grew.
     tail_signature: str
+    # SHA-256 of the RECORD-time tool schema (see tool_schema_signature).
+    # The cached prompt_tokens priced THAT schema; a hit is only valid
+    # for a caller carrying the same one. None = unrecorded → no hit.
+    tool_schema_sig: Optional[str] = None
 
 
 _lock = threading.Lock()
@@ -86,12 +137,16 @@ def record_usage(conv_id: str, *,
                  prompt_tokens: int,
                  model: str,
                  message_count: int,
-                 messages: Optional[list] = None) -> None:
+                 messages: Optional[list] = None,
+                 tool_schema_sig: Optional[str] = None) -> None:
     """Record a successful API call's ``prompt_tokens`` for ``conv_id``.
 
     Called from ``lib/llm/stream.py`` after each stream completes.
     ``messages`` is the message list sent *in that call* — used to
     compute the tail signature for staleness detection.
+    ``tool_schema_sig`` is the :func:`tool_schema_signature` of the
+    PRISTINE tool schema sent in that call (computed before any
+    cache_control / wire mutation); without it later hits are refused.
     """
     if not conv_id or not isinstance(prompt_tokens, int) or prompt_tokens < 0:
         return
@@ -104,6 +159,7 @@ def record_usage(conv_id: str, *,
                 ts=time.time(),
                 message_count=max(0, message_count),
                 tail_signature=sig,
+                tool_schema_sig=tool_schema_sig,
             )
         logger.debug('[TokenCounter][UsageCache] conv=%s recorded %d tokens '
                      '(model=%s, msgs=%d)',
@@ -144,6 +200,10 @@ class UsageCacheCounter(TokenCounter):
          ``USAGE_CACHE_TTL_SEC`` old.
       3. The new message list starts with the same historical messages
          (i.e. we're only appending new turns, not editing/regenerating).
+      4. The caller's current tool schema carries the SAME signature as
+         the record-time one (FINDING-001-09): the cached number priced
+         the record-time schema, so a changed/missing/uncomputable
+         signature means the count is stale by the whole schema delta.
 
     When the tail signature of the first ``cached.message_count``
     messages matches what we recorded, we trust the cached number
@@ -179,6 +239,26 @@ class UsageCacheCounter(TokenCounter):
                          entry.model, model, conv_id[:8])
             return None
 
+        # Safety (FINDING-001-09): the cached prompt_tokens priced the
+        # RECORD-time tool schema. Reuse it only when BOTH signatures are
+        # present AND equal — a changed (mid-conversation toolset toggle /
+        # Apply-now / latch disabled), missing (legacy or signature-less
+        # record) or uncomputable signature leaves the cached count stale
+        # by the whole schema delta, which can suppress or prematurely
+        # fire the token gates built on this estimate. Note ``None ==
+        # None`` is NOT a match: two unverifiable schemas say nothing
+        # about each other. Refuse the hit and let the resolver's next
+        # LOCAL tier count the CURRENT request. Never raise; never clear
+        # the shared cache — the entry stays valid for a later caller
+        # with the old schema.
+        current_sig = tool_schema_signature(tools)
+        if (current_sig is None or entry.tool_schema_sig is None
+                or current_sig != entry.tool_schema_sig):
+            logger.debug('[TokenCounter][UsageCache] conv=%s tool-schema '
+                         'signature mismatch/missing — refusing hit',
+                         conv_id[:8])
+            return None
+
         # Safety: messages must be at least as long as at recording time.
         if not messages or len(messages) < entry.message_count:
             return None
@@ -203,12 +283,13 @@ class UsageCacheCounter(TokenCounter):
         # IMPORTANT: do NOT add the tool-schema / system-prompt cost here.
         # ``entry.prompt_tokens`` is the gateway's exact count for the
         # PREVIOUS request, which ALREADY included that round's tools +
-        # system. The schema is virtually identical round-to-round (same
-        # enabled toolset), so counting it fresh and adding it on top would
-        # DOUBLE-count the entire tool schema — on a tool-heavy config that
-        # is tens of thousands of phantom tokens, firing compaction early.
-        # We only add the appended-suffix delta; tool/system drift between
-        # rounds is negligible vs. that double-count risk.
+        # system. The signature gate above guarantees the caller's schema
+        # is identical to the record-time one, so counting it fresh and
+        # adding it on top would DOUBLE-count the entire tool schema — on
+        # a tool-heavy config that is tens of thousands of phantom tokens,
+        # firing compaction early.
+        # We only add the appended-suffix delta; system-prompt drift
+        # between rounds remains negligible vs. that double-count risk.
         total = entry.prompt_tokens + delta_tokens
         logger.debug('[TokenCounter][UsageCache] conv=%s hit: %d (cached) + '
                      '%d (suffix) = %d',
@@ -230,4 +311,5 @@ def _family(model: str) -> str:
     return 'cl100k'
 
 
-__all__ = ['UsageCacheCounter', 'record_usage', 'invalidate']
+__all__ = ['UsageCacheCounter', 'record_usage', 'invalidate',
+           'tool_schema_signature']

@@ -1004,6 +1004,21 @@ def run_task(task: dict[str, Any]) -> None:
                     '— continuing without notifications',
                     tid, round_num + 1, _e, exc_info=True)
 
+            # ── Agentic context (CP-001A): dynamic Context-tool activation ──
+            #   Runs AFTER attachments/search/inbox handling, BEFORE this
+            #   round's tool list is computed. Fail-closed: in off mode or on
+            #   any refused safety condition the triple is returned untouched,
+            #   preserving the off byte baseline; on activation the task's
+            #   _tool_schema is swapped and the usage cache invalidated
+            #   (inside maybe_activate_context_tools).
+            from lib.tasks_pkg.agent_context.activation import (
+                maybe_activate_context_tools as _agentic_ctx_activate,
+            )
+            tool_list, has_real_tools, max_tool_rounds = _agentic_ctx_activate(
+                task=task, cfg=cfg, tool_list=tool_list,
+                has_real_tools=has_real_tools, max_tool_rounds=max_tool_rounds,
+                model=model, messages=messages)
+
             _tools_this_round = tool_list if (tool_list and round_num < max_tool_rounds) else None
 
             # ★ Cache-aware tool result ordering: sort consecutive tool results

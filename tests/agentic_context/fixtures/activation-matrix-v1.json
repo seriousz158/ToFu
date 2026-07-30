@@ -1,0 +1,298 @@
+{
+  "fixture_version": "activation-matrix-v1",
+  "threshold_input_tokens": 12000,
+  "unlimited_tool_rounds": 999999999,
+  "reserved_tool_names": ["context_checkpoint", "context_rehydrate"],
+  "expected_external_network_calls": 0,
+  "model": "gpt-4o-mini",
+  "defaults": {
+    "status": "running",
+    "aborted": false,
+    "parallel_entry": false,
+    "latest": "self",
+    "siblings": [],
+    "cfg_extra": {},
+    "live_swarm": false,
+    "usage_tokens": null,
+    "caller_tools": ["read_files", "bash"],
+    "max_tool_rounds": 50,
+    "messages": "closed"
+  },
+  "cases": [
+    {
+      "name": "off_explicit",
+      "mode": "off",
+      "usage_tokens": 20000,
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "MODE_OFF", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "off_missing_key",
+      "mode": "__ABSENT__",
+      "usage_tokens": 20000,
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "MODE_OFF", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "off_empty_string",
+      "mode": "",
+      "usage_tokens": 20000,
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "MODE_OFF", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "off_wrong_type",
+      "mode": 123,
+      "usage_tokens": 20000,
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "MODE_OFF", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "off_invalid_value",
+      "mode": "turbo",
+      "usage_tokens": 20000,
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "MODE_OFF", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "auto_below_threshold_11999",
+      "mode": "auto",
+      "usage_tokens": 11999,
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "BELOW_THRESHOLD", "appended": [], "estimated_tokens": 11999, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "auto_at_threshold_12000",
+      "mode": "auto",
+      "usage_tokens": 12000,
+      "steps": [
+        {"expect": {"state": "ACTIVE", "reason": "ACTIVATED_AUTO", "appended": ["context_checkpoint", "context_rehydrate"], "estimated_tokens": 12000, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "auto_above_threshold_12001",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "steps": [
+        {"expect": {"state": "ACTIVE", "reason": "ACTIVATED_AUTO", "appended": ["context_checkpoint", "context_rehydrate"], "estimated_tokens": 12001, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "on_below_threshold",
+      "mode": "on",
+      "usage_tokens": 100,
+      "steps": [
+        {"expect": {"state": "ACTIVE", "reason": "ACTIVATED_ON", "appended": ["context_checkpoint", "context_rehydrate"], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "not_latest_task",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "latest": "other",
+      "siblings": [{"status": "running"}],
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "NOT_LATEST_TASK", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "sibling_pending",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "siblings": [{"status": "pending"}],
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "LIVE_SIBLING", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "sibling_running",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "siblings": [{"status": "running"}],
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "LIVE_SIBLING", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "sibling_aborted_allowed",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "siblings": [{"status": "running", "aborted": true}],
+      "steps": [
+        {"expect": {"state": "ACTIVE", "reason": "ACTIVATED_AUTO", "appended": ["context_checkpoint", "context_rehydrate"], "estimated_tokens": 12001, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "sibling_carrier_allowed",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "siblings": [{"status": "running", "carrier": true}],
+      "steps": [
+        {"expect": {"state": "ACTIVE", "reason": "ACTIVATED_AUTO", "appended": ["context_checkpoint", "context_rehydrate"], "estimated_tokens": 12001, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "parallel_entry_branch",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "parallel_entry": true,
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "PARALLEL_ENTRY", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "swarm_enabled_flag",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "cfg_extra": {"swarmEnabled": true},
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "SWARM_ENTRY", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "swarm_autocontinue_flag",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "cfg_extra": {"_swarmAutoContinue": true},
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "SWARM_ENTRY", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "swarm_live_session",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "live_swarm": true,
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "SWARM_ENTRY", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "unclosed_tool_pair",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "steps": [
+        {"messages": "unclosed", "expect": {"state": "INACTIVE", "reason": "UNCLOSED_TOOL_PAIR", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "retry_after_boundary_closes",
+      "mode": "auto",
+      "steps": [
+        {"messages": "unclosed", "usage_tokens": 12001, "expect": {"state": "INACTIVE", "reason": "UNCLOSED_TOOL_PAIR", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}},
+        {"messages": "closed", "usage_tokens": 12001, "expect": {"state": "ACTIVE", "reason": "ACTIVATED_AUTO", "appended": ["context_checkpoint", "context_rehydrate"], "estimated_tokens": 12001, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "caller_tools_identity",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "steps": [
+        {"expect": {"state": "ACTIVE", "reason": "ACTIVATED_AUTO", "appended": ["context_checkpoint", "context_rehydrate"], "estimated_tokens": 12001, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "no_caller_tools_round_cap_lift",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "caller_tools": [],
+      "max_tool_rounds": 0,
+      "steps": [
+        {"expect": {"state": "ACTIVE", "reason": "ACTIVATED_AUTO", "appended": ["context_checkpoint", "context_rehydrate"], "estimated_tokens": 12001, "has_real_tools": true, "max_tool_rounds": 999999999}}
+      ]
+    },
+    {
+      "name": "idempotent_second_call",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "steps": [
+        {"expect": {"state": "ACTIVE", "reason": "ACTIVATED_AUTO", "appended": ["context_checkpoint", "context_rehydrate"], "estimated_tokens": 12001, "has_real_tools": true, "max_tool_rounds": 50}},
+        {"unchanged_tools": true, "expect": {"state": "ACTIVE", "reason": "ACTIVATED_AUTO", "appended": [], "estimated_tokens": 12001, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "reserved_name_conflict",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "caller_tools": ["read_files", "context_checkpoint"],
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "RESERVED_NAME_CONFLICT", "appended": [], "estimated_tokens": 12001, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "task_not_running",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "status": "pending",
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "TASK_NOT_RUNNING", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "task_aborted",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "aborted": true,
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "TASK_NOT_RUNNING", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "auto_counts_tool_schema_tokens",
+      "mode": "auto",
+      "caller_tools": ["big_schema"],
+      "steps": [
+        {"expect": {"state": "ACTIVE", "reason": "ACTIVATED_AUTO", "appended": ["context_checkpoint", "context_rehydrate"], "estimated_tokens_min": 12000, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "retry_reattaches_context_tools",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "steps": [
+        {"expect": {"state": "ACTIVE", "reason": "ACTIVATED_AUTO", "appended": ["context_checkpoint", "context_rehydrate"], "estimated_tokens": 12001, "has_real_tools": true, "max_tool_rounds": 50}},
+        {"rebuilt_base_tools": true, "expect": {"state": "ACTIVE", "reason": "ACTIVATED_AUTO", "appended": ["context_checkpoint", "context_rehydrate"], "estimated_tokens": 12001, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "swarm_probe_error_fails_closed",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "swarm_probe_error": true,
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "SWARM_ENTRY", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "invalidate_error_no_partial_activation",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "invalidate_error": true,
+      "steps": [
+        {"expect": {"state": "INACTIVE", "reason": "SAFETY_CHECK_ERROR", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50, "schema_untouched": true}}
+      ]
+    },
+    {
+      "name": "duplicate_tool_call_id_unclosed",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "steps": [
+        {"messages": "duplicate_id", "expect": {"state": "INACTIVE", "reason": "UNCLOSED_TOOL_PAIR", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    },
+    {
+      "name": "orphan_tool_result_unclosed",
+      "mode": "auto",
+      "usage_tokens": 12001,
+      "steps": [
+        {"messages": "result_first", "expect": {"state": "INACTIVE", "reason": "UNCLOSED_TOOL_PAIR", "appended": [], "estimated_tokens": null, "has_real_tools": true, "max_tool_rounds": 50}}
+      ]
+    }
+  ]
+}

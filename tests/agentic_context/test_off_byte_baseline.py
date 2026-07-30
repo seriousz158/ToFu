@@ -1251,3 +1251,130 @@ class TestFinalReviewRegressionGuards:
         )
         with pytest.raises(RuntimeError, match='cannot resolve HEAD'):
             probe.save_fixtures(tmp_path / 'must-not-publish')
+
+
+@pytest.mark.unit
+def test_off_byte_identity_with_context_and_langfuse_flags(monkeypatch):
+    """TEST-001-01 / AC-001-01: off stays byte-identical under any flag mix.
+
+    Two full captures run under different agentic-context / Langfuse flag
+    combinations. For every artifact (Prompt, Tool Schema, L0-L3) the raw
+    bytes AND the SHA-256 of both captures must equal each other and the
+    frozen off-baseline fixture. The CP-001A mode resolver is part of the
+    frozen surface: missing/invalid config must fail closed to ``off``.
+    """
+    from lib.tasks_pkg.agent_context.activation import resolve_mode
+
+    # fail-closed mode resolution is part of the off contract
+    assert resolve_mode({}) == 'off'
+    assert resolve_mode({'agenticContextMode': 'off'}) == 'off'
+    assert resolve_mode({'agenticContextMode': 'bogus'}) == 'off'
+    assert resolve_mode({'agenticContextMode': 123}) == 'off'
+
+    from tests.agentic_context.off_baseline_probe import ARTIFACT_NAMES, capture_baseline
+
+    # The frozen fixture was captured with the login shell zsh; the system
+    # prompt embeds $SHELL, so pin it (same discipline as the probe pinning
+    # datetime) or byte identity depends on the invoking shell.
+    monkeypatch.setenv('SHELL', '/bin/zsh')
+
+    manifest = _load_manifest()
+    flag_combos = [
+        {'AGENTIC_CONTEXT_MODE': 'off', 'LANGFUSE_ENABLED': '0',
+         'LANGFUSE_TRACING_ENABLED': '0'},
+        {'AGENTIC_CONTEXT_MODE': 'off', 'LANGFUSE_ENABLED': '1',
+         'LANGFUSE_TRACING_ENABLED': '1'},
+    ]
+    captures = []
+    for combo in flag_combos:
+        for key, value in combo.items():
+            monkeypatch.setenv(key, value)
+        captures.append(capture_baseline())
+
+    first, second = captures
+    for name in ARTIFACT_NAMES:
+        meta = manifest['artifacts'][name]
+        fixture_bytes = _load_fixture(meta['filename'])
+        for label, capture in (('flags-off', first), ('flags-on', second)):
+            assert capture[name] == fixture_bytes, (
+                f'{name}: {label} capture differs from frozen off baseline\n'
+                f'  capture sha256: {hashlib.sha256(capture[name]).hexdigest()}\n'
+                f'  fixture sha256: {meta["sha256"]}')
+            assert hashlib.sha256(capture[name]).hexdigest() == meta['sha256']
+        assert first[name] == second[name], \
+            f'{name}: two off captures under different flags differ in raw bytes'
+        assert hashlib.sha256(first[name]).hexdigest() == hashlib.sha256(second[name]).hexdigest()
+
+
+@pytest.mark.unit
+def test_off_mode_activation_hook_inert():
+    """F7: the real CP-001A hook, as wired into orchestrator/_run.py, must be
+    inert in off mode — identical tool-list object, no Context tools, no
+    token counting, no usage-cache invalidation, zero network.
+
+    The first assertion is a wiring guard: ``_run.py`` must invoke the hook
+    BEFORE computing ``_tools_this_round``. The rest drives the seam with
+    the exact orchestrator call signature under blocked transports.
+    """
+    src = (Path(__file__).resolve().parents[2]
+           / 'lib' / 'tasks_pkg' / 'orchestrator' / '_run.py').read_text(encoding='utf-8')
+    assert src.index('maybe_activate_context_tools') < src.index('_tools_this_round = tool_list')
+
+    from lib.tasks_pkg.agent_context.activation import maybe_activate_context_tools
+    from lib.token_counter import usage_cache
+
+    conv_id = 'conv_off_hook_inert'
+    messages = [{'role': 'user', 'content': 'hi'}]
+    tool_list = [{
+        'type': 'function',
+        'function': {
+            'name': 'read_files', 'description': 'd',
+            'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},
+        },
+    }]
+    task = {
+        'id': 'task_off_hook_inert', 'convId': conv_id, 'status': 'running',
+        'aborted': False, 'config': {'agenticContextMode': 'off'},
+        'messages': messages, '_tool_schema': tool_list,
+    }
+    usage_cache.record_usage(conv_id, prompt_tokens=99999, model='gpt-4o-mini',
+                             message_count=len(messages), messages=messages)
+    network_calls = {'count': 0}
+
+    def _blocked(*args, **kwargs):
+        network_calls['count'] += 1
+        raise AssertionError('external network transport reached')
+
+    def _forbidden_count_tokens(*args, **kwargs):
+        pytest.fail('off mode reached lib.token_counter.api.count_tokens')
+
+    def _forbidden_invalidate(*args, **kwargs):
+        pytest.fail('off mode reached usage_cache.invalidate')
+
+    try:
+        # The seam call runs under blocked transports AND with the token
+        # counter / usage-cache invalidate wired to pytest.fail: off mode
+        # must be provably inert, not just "happens not to call" them.
+        with patch('httpx.Client.send', _blocked), \
+             patch('httpx.AsyncClient.send', _blocked), \
+             patch('requests.Session.send', _blocked), \
+             patch('lib.token_counter.api.count_tokens', _forbidden_count_tokens), \
+             patch('lib.token_counter.usage_cache.invalidate', _forbidden_invalidate):
+            new_tools, has_real, cap = maybe_activate_context_tools(
+                task=task, cfg=task['config'], tool_list=tool_list,
+                has_real_tools=True, max_tool_rounds=50,
+                model='gpt-4o-mini', messages=messages)
+        assert new_tools is tool_list
+        assert [t['function']['name'] for t in new_tools] == ['read_files']
+        assert has_real is True and cap == 50
+        assert task['_agenticContextState'] == 'INACTIVE'
+        assert task['_agenticContextActivationReason'] == 'MODE_OFF'
+        assert task['_agenticContextEstimatedInputTokens'] is None
+        assert task['_tool_schema'] is tool_list
+        # off must neither count tokens nor invalidate the usage cache
+        assert usage_cache._lookup(conv_id) is not None
+        assert network_calls['count'] == 0
+    finally:
+        # Cleanup stays OUTSIDE the patch scope: invalidate is wired to
+        # pytest.fail inside it, so the real function must run here.
+        usage_cache.invalidate(conv_id)

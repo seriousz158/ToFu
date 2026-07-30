@@ -197,6 +197,14 @@ def create_task(conv_id, messages, config, *, supersede=True):
             except Exception as e:
                 logger.warning('[Task %s] supersede abort sweep failed: %s',
                                task_id[:8], e, exc_info=True)
+        else:
+            # ★ Deliberate parallel entry (currently only chat_branch_start).
+            #   The branch fact is recorded HERE — at the authoritative
+            #   create_task(..., supersede=False) call site, never guessed
+            #   from path names — so the agentic-context single-writer proof
+            #   (CP-001A) keeps this task INACTIVE. Ordinary entries do NOT
+            #   get this field.
+            task['_agenticContextParallelEntry'] = True
     logger.info('[Task %s] Created for conv=%s lastUserQuery=%r', task_id[:8], conv_id, last_user_query[:80])
     return task
 
