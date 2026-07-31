@@ -1000,7 +1000,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f'fixture generation refused: {exc}', file=sys.stderr)
         return 1
     for retained_path in evidence['retained_quarantine_paths']:
-        print(f'fixture published; retained empty quarantine at {retained_path}', file=sys.stderr)
+        print(f'fixture published; retained cleared quarantine at {retained_path}', file=sys.stderr)
     print('_PROBE_EVIDENCE=' + json.dumps(_public_evidence(evidence), sort_keys=True))
     return 0
 
