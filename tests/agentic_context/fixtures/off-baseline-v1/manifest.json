@@ -1,6 +1,11 @@
 {
   "fixture_version": "off-baseline-v1",
-  "source_baseline_commit": "429de52aa4dbf0b52acc164e58112d99b94cbd6a",
+  "source_baseline_commit": "f39cebadcc82434b5690b3a9b2a21e3b43d29734",
+  "capture_input": {
+    "lib_tree": "503a526790af2b7b798cbcda4fd1ce9141363cc7",
+    "probe_blob": "ccafe9e5506161715ecaef3ceb42d3928c3f22c7",
+    "tests_package_blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+  },
   "captured_at": "2026-07-29T00:00:00Z",
   "artifacts": {
     "prompt_utf8": {
