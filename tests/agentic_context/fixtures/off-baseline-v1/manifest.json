@@ -2,7 +2,7 @@
   "fixture_version": "off-baseline-v1",
   "source_baseline_commit": "f39cebadcc82434b5690b3a9b2a21e3b43d29734",
   "capture_input": {
-    "lib_tree": "503a526790af2b7b798cbcda4fd1ce9141363cc7",
+    "lib_tree": "1cee62d6c2f0605b49eb669f54c0a937ba282827",
     "probe_blob": "b0dc3562d8c115ec0421a26974f1bcd1ec79799d",
     "tests_package_blob": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
   },
