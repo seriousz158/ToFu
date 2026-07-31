@@ -23,6 +23,7 @@ import hashlib
 import json
 import logging
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -572,8 +573,8 @@ class TestFinalReviewRegressionGuards:
         assert (target / 'manifest.json').exists()
         quarantines = [path for path in tmp_path.iterdir() if '.cleanup-' in path.name]
         assert len(quarantines) == 1
-        self._assert_cleared_quarantine(quarantines[0])
-        assert f'fixture published; retained cleared quarantine at {quarantines[0]}' in forced.stderr
+        self._assert_retained_quarantine(quarantines[0])
+        assert f'fixture published; retained quarantine at {quarantines[0]}' in forced.stderr
         public_evidence = json.loads(forced.stdout.removeprefix('_PROBE_EVIDENCE='))
         assert public_evidence['retained_quarantine_count'] == 1
         assert 'retained_quarantine_paths' not in public_evidence
@@ -718,7 +719,7 @@ class TestFinalReviewRegressionGuards:
         assert {name: (target / probe._ARTIFACT_FILENAMES[name]).read_bytes() for name in new} == new
         assert seen_old == [old]
         assert len(retained_paths) == 1
-        self._assert_cleared_quarantine(retained_paths[0])
+        self._assert_retained_quarantine(retained_paths[0])
         assert evidence['retained_quarantine_paths'] == [str(retained_paths[0].resolve())]
         assert probe._public_evidence(evidence)['retained_quarantine_count'] == 1
         assert 'retained_quarantine_paths' not in probe._public_evidence(evidence)
@@ -833,7 +834,7 @@ class TestFinalReviewRegressionGuards:
 
         assert quarantine.is_dir(), 'external empty directory must remain at the original path'
         assert quarantine.stat().st_ino == observed['external_inode']
-        self._assert_cleared_quarantine(moved_owned)
+        self._assert_retained_quarantine(moved_owned)
         assert isinstance(error, probe.FixturePublicationConflict)
         assert str(quarantine) in str(error)
 
@@ -886,7 +887,7 @@ class TestFinalReviewRegressionGuards:
         assert (child / 'external.txt').read_bytes() == external
         assert (moved_owned_child / 'owned.txt').read_bytes() == b'transaction-owned'
 
-    def test_cleanup_refuses_hardlinked_file_without_truncating_external_inode(self, tmp_path):
+    def test_cleanup_retains_hardlinked_file_without_mutating_external_inode(self, tmp_path):
         """A claimed hard link must not mutate data owned through another directory."""
         import tests.agentic_context.off_baseline_probe as probe
 
@@ -899,9 +900,68 @@ class TestFinalReviewRegressionGuards:
         expected_identity = probe._path_identity(quarantine)
         assert expected_identity is not None
 
-        with pytest.raises(probe.FixturePublicationConflict, match='hard-linked regular file'):
+        with pytest.raises(probe.FixtureCleanupRetained, match='retained quarantine'):
             probe._remove_claimed_directory(quarantine, expected_identity, label='hardlink cleanup')
 
+        assert outside.read_bytes() == original
+        assert outside.stat().st_nlink == 2
+
+    def test_cleanup_retains_file_linked_after_claim_without_mutating_external_inode(
+            self, tmp_path, monkeypatch):
+        """A link added after atomic claim cannot race a content-clearing operation."""
+        import tests.agentic_context.off_baseline_probe as probe
+
+        quarantine = tmp_path / 'claimed-quarantine'
+        quarantine.mkdir()
+        original = b'late-link-data-must-survive'
+        (quarantine / 'owned.txt').write_bytes(original)
+        outside = tmp_path / 'outside.txt'
+        expected_identity = probe._path_identity(quarantine)
+        assert expected_identity is not None
+        real_claim_child = probe._claim_child
+
+        def claim_then_link(directory_fd, name, *, label, display_path):
+            claimed = real_claim_child(
+                directory_fd, name, label=label, display_path=display_path)
+            if name == 'owned.txt' and claimed is not None:
+                os.link(quarantine / claimed[0], outside)
+            return claimed
+
+        monkeypatch.setattr(probe, '_claim_child', claim_then_link)
+        with pytest.raises(probe.FixtureCleanupRetained, match='retained quarantine'):
+            probe._remove_claimed_directory(quarantine, expected_identity, label='late-link cleanup')
+
+        assert outside.read_bytes() == original
+        assert outside.stat().st_nlink == 2
+
+    def test_cleanup_preserves_file_linked_after_identity_check_without_mutating_external_inode(
+            self, tmp_path, monkeypatch):
+        """A link created after identity inspection cannot race a destructive write."""
+        import tests.agentic_context.off_baseline_probe as probe
+
+        quarantine = tmp_path / 'claimed-quarantine'
+        quarantine.mkdir()
+        original = b'post-identity-link-data-must-survive'
+        (quarantine / 'owned.txt').write_bytes(original)
+        outside = tmp_path / 'outside.txt'
+        expected_identity = probe._path_identity(quarantine)
+        assert expected_identity is not None
+        real_fstat = probe.os.fstat
+        linked = {'value': False}
+
+        def inspect_then_link(fd):
+            info = real_fstat(fd)
+            if stat.S_ISREG(info.st_mode) and not linked['value']:
+                claim = next(quarantine.glob('.tofu-cleanup-*'))
+                os.link(claim, outside)
+                linked['value'] = True
+            return info
+
+        monkeypatch.setattr(probe.os, 'fstat', inspect_then_link)
+        with pytest.raises(probe.FixtureCleanupRetained):
+            probe._remove_claimed_directory(quarantine, expected_identity, label='post-identity cleanup')
+
+        assert linked['value'] is True
         assert outside.read_bytes() == original
         assert outside.stat().st_nlink == 2
 
@@ -1015,11 +1075,10 @@ class TestFinalReviewRegressionGuards:
                 if path.is_dir() and '.cleanup-' in path.name]
 
     @staticmethod
-    def _assert_cleared_quarantine(directory):
-        """Owned content is neutralized; race-safe terminal unlink is intentionally absent."""
+    def _assert_retained_quarantine(directory):
+        """The publisher retains claimed content when POSIX cannot delete it race-safely."""
         assert directory.is_dir()
-        for path in directory.rglob('*'):
-            assert path.is_dir() or (not path.is_symlink() and path.stat().st_size == 0)
+        assert any(directory.rglob('*'))
 
     def test_force_identity_race_preserves_external_sentinel_and_reports_conflict(self, tmp_path, monkeypatch):
         """A target replaced at the exchange boundary must never be cleanup-owned."""
@@ -1122,8 +1181,8 @@ class TestFinalReviewRegressionGuards:
         assert message in captured.err
         assert 'fixture generation refused' not in captured.err
 
-    def test_no_force_race_cleans_owned_staging_without_touching_sentinel(self, tmp_path, monkeypatch):
-        """RENAME_EXCL failure clears only owned staging and retains its empty quarantine."""
+    def test_no_force_race_quarantines_owned_staging_without_touching_sentinel(self, tmp_path, monkeypatch):
+        """RENAME_EXCL failure quarantines only owned staging and preserves the sentinel."""
         import tests.agentic_context.off_baseline_probe as probe
 
         self._stub_publication_capture(monkeypatch, probe)
@@ -1148,11 +1207,11 @@ class TestFinalReviewRegressionGuards:
         assert isinstance(raised.value.__cause__, probe.FixtureCleanupRetained)
         quarantines = self._cleanup_quarantines(tmp_path)
         assert len(quarantines) == 1
-        self._assert_cleared_quarantine(quarantines[0])
+        self._assert_retained_quarantine(quarantines[0])
         assert str(quarantines[0]) in str(raised.value.__cause__)
 
-    def test_validation_failure_cleans_owned_staging(self, tmp_path, monkeypatch):
-        """Failed validation clears owned staging and reports its retained empty quarantine."""
+    def test_validation_failure_quarantines_owned_staging(self, tmp_path, monkeypatch):
+        """Failed validation retains a provenance-safe owned staging quarantine."""
         import tests.agentic_context.off_baseline_probe as probe
 
         self._stub_publication_capture(monkeypatch, probe)
@@ -1166,10 +1225,10 @@ class TestFinalReviewRegressionGuards:
         assert isinstance(raised.value.__cause__, probe.FixtureCleanupRetained)
         quarantines = self._cleanup_quarantines(tmp_path)
         assert len(quarantines) == 1
-        self._assert_cleared_quarantine(quarantines[0])
+        self._assert_retained_quarantine(quarantines[0])
 
-    def test_partial_staging_write_failure_cleans_owned_staging(self, tmp_path, monkeypatch):
-        """A pre-publication write failure leaves no target and only an empty quarantine."""
+    def test_partial_staging_write_failure_quarantines_owned_staging(self, tmp_path, monkeypatch):
+        """A pre-publication write failure leaves no target and only an owned quarantine."""
         import tests.agentic_context.off_baseline_probe as probe
 
         self._stub_publication_capture(monkeypatch, probe)
@@ -1187,7 +1246,7 @@ class TestFinalReviewRegressionGuards:
         assert isinstance(raised.value.__cause__, probe.FixtureCleanupRetained)
         quarantines = self._cleanup_quarantines(tmp_path)
         assert len(quarantines) == 1
-        self._assert_cleared_quarantine(quarantines[0])
+        self._assert_retained_quarantine(quarantines[0])
 
     def test_replaced_staging_identity_is_preserved_and_reported(self, tmp_path, monkeypatch):
         """Cleanup must not remove a path replaced by an external directory."""

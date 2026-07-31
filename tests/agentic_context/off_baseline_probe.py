@@ -56,7 +56,7 @@ _LINUX_RENAME_EXCHANGE = 0x00000002
 _DIRECTORY_OPEN_FLAGS = (
     os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0)
 )
-_FILE_OPEN_FLAGS = os.O_WRONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0)
+_FILE_VERIFY_OPEN_FLAGS = os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0)
 _TEMP_CLEANUP_ATTEMPTS = 3
 _TEMP_CLEANUP_RETRY_SECONDS = 0.01
 
@@ -568,7 +568,7 @@ class FixturePublicationConflict(RuntimeError):
 
 
 class FixtureCleanupRetained(RuntimeError):
-    """Directory contents were cleared but its top-level path was retained."""
+    """An ownership-claimed directory was retained because deletion is not race-safe."""
 
     def __init__(self, message: str, *, retained_path: Path) -> None:
         super().__init__(message)
@@ -658,27 +658,21 @@ def _claim_child(directory_fd: int, name: str, *, label: str,
         f'{label} child cleanup claim collision; retained directory at {display_path}')
 
 
-def _truncate_claimed_file(directory_fd: int, claim_name: str, original_name: str,
-                           expected_identity: tuple[int, int, int], *, label: str,
-                           display_path: Path) -> None:
-    """Clear a claimed regular file through its FD, never through a pathname."""
+def _verify_claimed_file_identity(directory_fd: int, claim_name: str, original_name: str,
+                                  expected_identity: tuple[int, int, int], *, label: str,
+                                  display_path: Path) -> None:
+    """Verify a claimed regular file without mutating its inode or its contents."""
     try:
-        file_fd = os.open(claim_name, _FILE_OPEN_FLAGS, dir_fd=directory_fd)
+        file_fd = os.open(claim_name, _FILE_VERIFY_OPEN_FLAGS, dir_fd=directory_fd)
     except FileNotFoundError as error:
         raise FixturePublicationConflict(
             f'{label} child cleanup conflict; claim disappeared at {display_path / claim_name}') from error
     try:
-        info = os.fstat(file_fd)
-        actual_identity = info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode)
-        if actual_identity == expected_identity:
-            if info.st_nlink != 1:
-                raise FixturePublicationConflict(
-                    f'{label} child cleanup conflict; retained hard-linked regular file at '
-                    f'{display_path / claim_name}')
-            os.ftruncate(file_fd, 0)
-            return
+        actual_identity = _fd_identity(file_fd)
     finally:
         os.close(file_fd)
+    if actual_identity == expected_identity:
+        return
     _restore_unexpected_claim(
         directory_fd, claim_name, original_name, actual_identity,
         label=label, display_path=display_path,
@@ -689,12 +683,13 @@ def _truncate_claimed_file(directory_fd: int, claim_name: str, original_name: st
 
 
 def _clear_claimed_directory_fd(directory_fd: int, display_path: Path, *, label: str) -> None:
-    """Clear claimed contents while retaining every terminal pathname safely.
+    """Quarantine claimed contents while retaining every terminal pathname safely.
 
     Each child is atomically moved to an opaque sibling before recursion.  A
-    terminal unlink/rmdir cannot be tied to an inode on POSIX, so claimed names
-    remain as empty directory/file quarantines instead of risking a replacement
-    path.  Symlinks and special files are never followed.
+    terminal unlink/rmdir or content mutation cannot be tied to an inode on
+    POSIX, so claimed names and their contents remain in quarantine instead of
+    risking a replacement path or a concurrent hard-link data loss. Symlinks
+    and special files are never followed.
     """
     with os.scandir(directory_fd) as entries:
         names = [entry.name for entry in entries]
@@ -729,14 +724,14 @@ def _clear_claimed_directory_fd(directory_fd: int, display_path: Path, *, label:
                     f'{label} child cleanup conflict; retained replacement at '
                     f'{display_path / name}')
         elif mode == stat.S_IFREG:
-            _truncate_claimed_file(
+            _verify_claimed_file_identity(
                 directory_fd, claim_name, name, expected_identity,
                 label=label, display_path=display_path,
             )
 
 
 def _remove_claimed_directory(path: Path, expected_identity: tuple[int, int, int], *, label: str) -> None:
-    """Clear an identity-bound tree and classify its retained top-level path."""
+    """Quarantine an identity-bound tree and classify its retained top-level path."""
     directory_fd = os.open(path, _DIRECTORY_OPEN_FLAGS)
     try:
         opened_identity = _fd_identity(directory_fd)
@@ -753,20 +748,20 @@ def _remove_claimed_directory(path: Path, expected_identity: tuple[int, int, int
             f'{label} cleanup conflict; retained replacement at {path} '
             f'(expected={expected_identity!r}, actual={retained_identity!r})')
     raise FixtureCleanupRetained(
-        f'{label} cleanup retained cleared quarantine at {path}; '
-        'no identity-bound terminal removal is available',
+        f'{label} cleanup retained quarantine at {path}; '
+        'no identity-bound deletion or content mutation is available',
         retained_path=path,
     )
 
 
 def _cleanup_owned_directory(path: Path, expected_identity: tuple[int, int, int], *, label: str) -> None:
-    """Quarantine and clear an owned tree without terminal pathname deletion.
+    """Quarantine an owned tree without destructive pathname or content mutation.
 
     ``renamex_np(RENAME_EXCL)`` claims the directory into a fresh sibling before
     recursive removal.  If a concurrent writer replaced ``path`` after the
     identity check, the candidate is restored to its original name and cleanup
-    fails closed.  After identity-bound content clearing, terminal names remain
-    as quarantines because neither Darwin nor Linux offers inode-bound removal.
+    fails closed. Terminal names and contents remain as quarantines because
+    neither Darwin nor Linux offers inode-bound deletion or truncation.
     """
     actual_identity = _path_identity(path)
     if actual_identity != expected_identity:
@@ -804,8 +799,8 @@ def _cleanup_owned_directory(path: Path, expected_identity: tuple[int, int, int]
         # sibling, never the caller-visible path another writer can replace.
         _remove_claimed_directory(quarantine, expected_identity, label=label)
     except (FixtureCleanupRetained, FixturePublicationConflict):
-        # The contents are safely gone, or another owner now controls the
-        # pathname.  Do not roll anything back or touch either pathname.
+        # The claimed tree remains safely quarantined, or another owner now
+        # controls the pathname. Do not roll anything back or touch either path.
         raise
     except BaseException as cleanup_error:
         try:
@@ -1005,7 +1000,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f'fixture generation refused: {exc}', file=sys.stderr)
         return 1
     for retained_path in evidence['retained_quarantine_paths']:
-        print(f'fixture published; retained cleared quarantine at {retained_path}', file=sys.stderr)
+        print(f'fixture published; retained quarantine at {retained_path}', file=sys.stderr)
     print('_PROBE_EVIDENCE=' + json.dumps(_public_evidence(evidence), sort_keys=True))
     return 0
 
