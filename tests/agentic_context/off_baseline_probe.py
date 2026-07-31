@@ -668,8 +668,13 @@ def _truncate_claimed_file(directory_fd: int, claim_name: str, original_name: st
         raise FixturePublicationConflict(
             f'{label} child cleanup conflict; claim disappeared at {display_path / claim_name}') from error
     try:
-        actual_identity = _fd_identity(file_fd)
+        info = os.fstat(file_fd)
+        actual_identity = info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode)
         if actual_identity == expected_identity:
+            if info.st_nlink != 1:
+                raise FixturePublicationConflict(
+                    f'{label} child cleanup conflict; retained hard-linked regular file at '
+                    f'{display_path / claim_name}')
             os.ftruncate(file_fd, 0)
             return
     finally:

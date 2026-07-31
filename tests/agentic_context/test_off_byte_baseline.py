@@ -886,6 +886,25 @@ class TestFinalReviewRegressionGuards:
         assert (child / 'external.txt').read_bytes() == external
         assert (moved_owned_child / 'owned.txt').read_bytes() == b'transaction-owned'
 
+    def test_cleanup_refuses_hardlinked_file_without_truncating_external_inode(self, tmp_path):
+        """A claimed hard link must not mutate data owned through another directory."""
+        import tests.agentic_context.off_baseline_probe as probe
+
+        outside = tmp_path / 'outside.txt'
+        original = b'outside-data-must-survive'
+        outside.write_bytes(original)
+        quarantine = tmp_path / 'claimed-quarantine'
+        quarantine.mkdir()
+        os.link(outside, quarantine / 'linked.txt')
+        expected_identity = probe._path_identity(quarantine)
+        assert expected_identity is not None
+
+        with pytest.raises(probe.FixturePublicationConflict, match='hard-linked regular file'):
+            probe._remove_claimed_directory(quarantine, expected_identity, label='hardlink cleanup')
+
+        assert outside.read_bytes() == original
+        assert outside.stat().st_nlink == 2
+
     @pytest.mark.parametrize(
         ('semantic_flag', 'linux_flag'),
         [(2, 2), (4, 1)],
