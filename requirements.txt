@@ -7,6 +7,9 @@ cryptography>=42.0
 flask>=3.0
 flask-compress>=1.14
 requests>=2.31
+# Directly imported by lib.llm.astream and the off-baseline probe.  Keep this
+# explicit rather than depending on mcp's transitive constraint.
+httpx>=0.27.1,<1.0.0
 # urllib3 — transitive via requests; pinned explicitly to a floor that clears
 # the redirect-leak CVE trio (CVE-2023-43804 / CVE-2023-45803 Cookie+body leak
 # on cross-origin redirect, CVE-2024-37891 proxy-auth leak), fixed in 1.26.18/.19.

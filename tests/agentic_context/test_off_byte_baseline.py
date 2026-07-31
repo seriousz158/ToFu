@@ -174,7 +174,15 @@ class TestOffByteBaseline:
         """Manifest file exists and is valid JSON."""
         manifest = _load_manifest()
         assert manifest['fixture_version'] == 'off-baseline-v1'
-        assert manifest['source_baseline_commit'] == '429de52aa4dbf0b52acc164e58112d99b94cbd6a'
+        assert manifest['source_baseline_commit'] == 'f39cebadcc82434b5690b3a9b2a21e3b43d29734'
+        assert set(manifest['capture_input']) == {
+            'lib_tree', 'probe_blob', 'tests_package_blob',
+        }
+        assert all(
+            isinstance(value, str) and len(value) == 40
+            and all(char in '0123456789abcdef' for char in value)
+            for value in manifest['capture_input'].values()
+        )
         assert 'artifacts' in manifest
         assert len(manifest['artifacts']) == 6
 
@@ -563,8 +571,9 @@ class TestFinalReviewRegressionGuards:
         assert forced.returncode == 0, forced.stdout + forced.stderr
         assert (target / 'manifest.json').exists()
         quarantines = [path for path in tmp_path.iterdir() if '.cleanup-' in path.name]
-        assert len(quarantines) == 1 and not list(quarantines[0].iterdir())
-        assert f'fixture published; retained empty quarantine at {quarantines[0]}' in forced.stderr
+        assert len(quarantines) == 1
+        self._assert_cleared_quarantine(quarantines[0])
+        assert f'fixture published; retained cleared quarantine at {quarantines[0]}' in forced.stderr
         public_evidence = json.loads(forced.stdout.removeprefix('_PROBE_EVIDENCE='))
         assert public_evidence['retained_quarantine_count'] == 1
         assert 'retained_quarantine_paths' not in public_evidence
@@ -609,16 +618,39 @@ class TestFinalReviewRegressionGuards:
                                         'requests_session_send': 0},
             'project_files_unchanged': True, 'temporary_directory_removed': True,
         }
+        provenance = {
+            'source_baseline_commit': probe.BASELINE_COMMIT,
+            'lib_tree': 'a' * 40,
+            'probe_blob': 'b' * 40,
+            'tests_package_blob': 'c' * 40,
+        }
         manifest = {
+            'source_baseline_commit': provenance['source_baseline_commit'],
+            'capture_input': {
+                'lib_tree': provenance['lib_tree'],
+                'probe_blob': provenance['probe_blob'],
+                'tests_package_blob': provenance['tests_package_blob'],
+            },
             'artifacts': {
                 name: {'filename': probe._ARTIFACT_FILENAMES[name], 'byte_length': len(content),
                        'sha256': hashlib.sha256(content).hexdigest()}
                 for name, content in artifacts.items()
             },
         }
-        monkeypatch.setattr(probe, '_verified_baseline_commit', lambda: probe.BASELINE_COMMIT)
+        monkeypatch.setattr(probe, '_capture_provenance', lambda: dict(provenance))
         monkeypatch.setattr(probe, 'capture_baseline_with_evidence', lambda: (artifacts, evidence))
-        monkeypatch.setattr(probe, 'compute_manifest', lambda captured: manifest)
+
+        def compute_manifest(captured, *, provenance):
+            assert captured == artifacts
+            assert provenance == {
+                'source_baseline_commit': probe.BASELINE_COMMIT,
+                'lib_tree': 'a' * 40,
+                'probe_blob': 'b' * 40,
+                'tests_package_blob': 'c' * 40,
+            }
+            return manifest
+
+        monkeypatch.setattr(probe, 'compute_manifest', compute_manifest)
         return artifacts
 
     @staticmethod
@@ -685,7 +717,8 @@ class TestFinalReviewRegressionGuards:
         evidence = probe.save_fixtures(target, force=True)
         assert {name: (target / probe._ARTIFACT_FILENAMES[name]).read_bytes() for name in new} == new
         assert seen_old == [old]
-        assert len(retained_paths) == 1 and not list(retained_paths[0].iterdir())
+        assert len(retained_paths) == 1
+        self._assert_cleared_quarantine(retained_paths[0])
         assert evidence['retained_quarantine_paths'] == [str(retained_paths[0].resolve())]
         assert probe._public_evidence(evidence)['retained_quarantine_count'] == 1
         assert 'retained_quarantine_paths' not in probe._public_evidence(evidence)
@@ -782,16 +815,16 @@ class TestFinalReviewRegressionGuards:
         expected_identity = probe._path_identity(quarantine)
         assert expected_identity is not None
         moved_owned = tmp_path / 'moved-owned'
-        real_rmtree_safe_fd = probe.shutil._rmtree_safe_fd
+        real_clear = probe._clear_claimed_directory_fd
         observed = {}
 
-        def replace_after_fd_check(directory_fd, display_path, onerror):
+        def replace_after_fd_check(directory_fd, display_path, *, label):
             os.rename(quarantine, moved_owned)
             quarantine.mkdir()
             observed['external_inode'] = quarantine.stat().st_ino
-            return real_rmtree_safe_fd(directory_fd, display_path, onerror)
+            return real_clear(directory_fd, display_path, label=label)
 
-        monkeypatch.setattr(probe.shutil, '_rmtree_safe_fd', replace_after_fd_check)
+        monkeypatch.setattr(probe, '_clear_claimed_directory_fd', replace_after_fd_check)
         error = None
         try:
             probe._remove_claimed_directory(quarantine, expected_identity, label='terminal cleanup')
@@ -800,9 +833,124 @@ class TestFinalReviewRegressionGuards:
 
         assert quarantine.is_dir(), 'external empty directory must remain at the original path'
         assert quarantine.stat().st_ino == observed['external_inode']
-        assert moved_owned.is_dir() and not list(moved_owned.iterdir())
+        self._assert_cleared_quarantine(moved_owned)
         assert isinstance(error, probe.FixturePublicationConflict)
         assert str(quarantine) in str(error)
+
+    def test_cleanup_surfaces_python312_style_deletion_error_without_masking(self, tmp_path, monkeypatch):
+        """An owned fd-relative cleanup error must remain an OSError, never a callback TypeError."""
+        import tests.agentic_context.off_baseline_probe as probe
+
+        quarantine = tmp_path / 'claimed-quarantine'
+        quarantine.mkdir()
+        (quarantine / 'owned.txt').write_bytes(b'transaction-owned')
+        expected_identity = probe._path_identity(quarantine)
+        assert expected_identity is not None
+
+        def raise_python312_style_error(*_args, **_kwargs):
+            raise OSError('injected Python 3.12 deletion failure')
+
+        monkeypatch.setattr(probe, '_clear_claimed_directory_fd', raise_python312_style_error,
+                            raising=False)
+        with pytest.raises(OSError, match='injected Python 3.12 deletion failure'):
+            probe._remove_claimed_directory(quarantine, expected_identity, label='terminal cleanup')
+
+    def test_nested_cleanup_claim_preserves_replaced_child(self, tmp_path, monkeypatch):
+        """A child replaced during recursive cleanup must be restored, never cleared by pathname."""
+        import tests.agentic_context.off_baseline_probe as probe
+
+        quarantine = tmp_path / 'claimed-quarantine'
+        child = quarantine / 'owned-child'
+        child.mkdir(parents=True)
+        (child / 'owned.txt').write_bytes(b'transaction-owned')
+        expected_identity = probe._path_identity(quarantine)
+        assert expected_identity is not None
+        moved_owned_child = tmp_path / 'moved-owned-child'
+        external = b'external replacement must survive'
+        real_renameatx = probe._renameatx_np
+        seen = {'replaced': False}
+
+        def replace_child_before_claim(source_fd, source_name, target_fd, target_name, flags):
+            if source_name == 'owned-child' and not seen['replaced']:
+                seen['replaced'] = True
+                os.rename(child, moved_owned_child)
+                child.mkdir()
+                (child / 'external.txt').write_bytes(external)
+            return real_renameatx(source_fd, source_name, target_fd, target_name, flags)
+
+        monkeypatch.setattr(probe, '_renameatx_np', replace_child_before_claim, raising=False)
+        with pytest.raises(probe.FixturePublicationConflict, match='child cleanup conflict'):
+            probe._remove_claimed_directory(quarantine, expected_identity, label='nested cleanup')
+
+        assert seen['replaced'] is True
+        assert (child / 'external.txt').read_bytes() == external
+        assert (moved_owned_child / 'owned.txt').read_bytes() == b'transaction-owned'
+
+    @pytest.mark.parametrize(
+        ('semantic_flag', 'linux_flag'),
+        [(2, 2), (4, 1)],
+    )
+    def test_linux_renameat2_maps_publication_semantics(self, monkeypatch, semantic_flag, linux_flag):
+        """Linux uses renameat2's NOREPLACE/EXCHANGE flags rather than unsafe os.rename."""
+        import tests.agentic_context.off_baseline_probe as probe
+
+        calls = []
+
+        class FakeRenameat2:
+            argtypes = None
+            restype = None
+
+            def __call__(self, source_fd, source_name, target_fd, target_name, flags):
+                calls.append((source_fd, source_name, target_fd, target_name, flags))
+                return 0
+
+        class FakeLibc:
+            renameat2 = FakeRenameat2()
+
+        monkeypatch.setattr(probe.sys, 'platform', 'linux')
+        monkeypatch.setattr(probe.ctypes, 'CDLL', lambda *_args, **_kwargs: FakeLibc())
+        probe._renameatx_np(31, 'source', 37, 'target', semantic_flag)
+
+        assert calls == [(31, b'source', 37, b'target', linux_flag)]
+
+    def test_linux_renameat2_missing_symbol_fails_closed(self, monkeypatch):
+        """A Linux libc without renameat2 cannot silently fall back to overwrite-prone rename."""
+        import tests.agentic_context.off_baseline_probe as probe
+
+        monkeypatch.setattr(probe.sys, 'platform', 'linux')
+        monkeypatch.setattr(probe.ctypes, 'CDLL', lambda *_args, **_kwargs: object())
+        with pytest.raises(OSError, match='atomic directory rename is unavailable'):
+            probe._renameatx_np(31, 'source', 37, 'target', probe.RENAME_EXCL)
+
+    @pytest.mark.skipif(not sys.platform.startswith('linux'), reason='requires Linux renameat2')
+    def test_linux_renameat2_executes_no_replace_and_exchange(self, tmp_path):
+        """Ubuntu CI executes both required kernel primitives without mocks."""
+        import tests.agentic_context.off_baseline_probe as probe
+
+        source = tmp_path / 'source'
+        source.mkdir()
+        (source / 'new.txt').write_bytes(b'new')
+        target = tmp_path / 'target'
+        probe._renamex_np(source, target, probe.RENAME_EXCL)
+        assert not source.exists()
+        assert (target / 'new.txt').read_bytes() == b'new'
+
+        existing = tmp_path / 'existing'
+        existing.mkdir()
+        (existing / 'external.txt').write_bytes(b'external')
+        rejected = tmp_path / 'rejected'
+        rejected.mkdir()
+        with pytest.raises(FileExistsError):
+            probe._renamex_np(rejected, existing, probe.RENAME_EXCL)
+        assert (existing / 'external.txt').read_bytes() == b'external'
+        assert rejected.is_dir()
+
+        replacement = tmp_path / 'replacement'
+        replacement.mkdir()
+        (replacement / 'old.txt').write_bytes(b'old')
+        probe._renamex_np(target, replacement, probe.RENAME_SWAP)
+        assert (target / 'old.txt').read_bytes() == b'old'
+        assert (replacement / 'new.txt').read_bytes() == b'new'
 
     def test_fresh_publication_returns_no_retained_quarantine(self, tmp_path, monkeypatch):
         """Fresh and no-force publication succeeds with an empty public retention count."""
@@ -846,6 +994,13 @@ class TestFinalReviewRegressionGuards:
     def _cleanup_quarantines(parent):
         return [path for path in parent.iterdir()
                 if path.is_dir() and '.cleanup-' in path.name]
+
+    @staticmethod
+    def _assert_cleared_quarantine(directory):
+        """Owned content is neutralized; race-safe terminal unlink is intentionally absent."""
+        assert directory.is_dir()
+        for path in directory.rglob('*'):
+            assert path.is_dir() or (not path.is_symlink() and path.stat().st_size == 0)
 
     def test_force_identity_race_preserves_external_sentinel_and_reports_conflict(self, tmp_path, monkeypatch):
         """A target replaced at the exchange boundary must never be cleanup-owned."""
@@ -973,7 +1128,8 @@ class TestFinalReviewRegressionGuards:
         assert not self._stage_dirs(tmp_path, target)
         assert isinstance(raised.value.__cause__, probe.FixtureCleanupRetained)
         quarantines = self._cleanup_quarantines(tmp_path)
-        assert len(quarantines) == 1 and not list(quarantines[0].iterdir())
+        assert len(quarantines) == 1
+        self._assert_cleared_quarantine(quarantines[0])
         assert str(quarantines[0]) in str(raised.value.__cause__)
 
     def test_validation_failure_cleans_owned_staging(self, tmp_path, monkeypatch):
@@ -990,7 +1146,8 @@ class TestFinalReviewRegressionGuards:
         assert not self._stage_dirs(tmp_path, target)
         assert isinstance(raised.value.__cause__, probe.FixtureCleanupRetained)
         quarantines = self._cleanup_quarantines(tmp_path)
-        assert len(quarantines) == 1 and not list(quarantines[0].iterdir())
+        assert len(quarantines) == 1
+        self._assert_cleared_quarantine(quarantines[0])
 
     def test_partial_staging_write_failure_cleans_owned_staging(self, tmp_path, monkeypatch):
         """A pre-publication write failure leaves no target and only an empty quarantine."""
@@ -1010,7 +1167,8 @@ class TestFinalReviewRegressionGuards:
         assert not self._stage_dirs(tmp_path, target)
         assert isinstance(raised.value.__cause__, probe.FixtureCleanupRetained)
         quarantines = self._cleanup_quarantines(tmp_path)
-        assert len(quarantines) == 1 and not list(quarantines[0].iterdir())
+        assert len(quarantines) == 1
+        self._assert_cleared_quarantine(quarantines[0])
 
     def test_replaced_staging_identity_is_preserved_and_reported(self, tmp_path, monkeypatch):
         """Cleanup must not remove a path replaced by an external directory."""
@@ -1200,42 +1358,142 @@ class TestFinalReviewRegressionGuards:
                 usage._usage.update(original_usage)
 
     @pytest.mark.parametrize('reason', [
-        'head-mismatch', 'tracked-runtime-diff', 'staged-runtime-diff',
-        'head-command-failed', 'unstaged-command-failed', 'staged-command-failed',
+        'baseline-not-ancestor', 'ancestry-command-failed', 'tracked-runtime-diff',
+        'staged-runtime-diff', 'untracked-source-drift', 'unstaged-command-failed',
+        'staged-command-failed', 'status-command-failed', 'lib-tree-command-failed',
+        'probe-blob-command-failed', 'tests-package-blob-command-failed',
     ])
     def test_manifest_generation_fails_closed_when_provenance_rejects(self, monkeypatch, reason):
-        """Fixture provenance must reject a mismatched HEAD or runtime diff."""
+        """Fixture provenance rejects dirty capture inputs and unverifiable committed identities."""
         import tests.agentic_context.off_baseline_probe as probe
 
         def fake_git(args):
-            if args == ['rev-parse', 'HEAD']:
-                if reason == 'head-command-failed':
-                    return subprocess.CompletedProcess(['git', *args], 2, stdout='', stderr='head unavailable')
-                stdout = 'different-baseline\n' if reason == 'head-mismatch' else probe.BASELINE_COMMIT + '\n'
-                return subprocess.CompletedProcess(['git', *args], 0, stdout=stdout, stderr='')
-            if args == ['diff', '--quiet', '--']:
+            if args == ['merge-base', '--is-ancestor', probe.BASELINE_COMMIT, 'HEAD']:
+                if reason == 'ancestry-command-failed':
+                    return subprocess.CompletedProcess(['git', *args], 2, stdout='', stderr='ancestor unavailable')
+                return subprocess.CompletedProcess(
+                    ['git', *args], 1 if reason == 'baseline-not-ancestor' else 0, stdout='', stderr='')
+            if args == ['diff', '--quiet', '--', *probe.CAPTURE_SOURCE_PATHS]:
                 if reason == 'unstaged-command-failed':
                     return subprocess.CompletedProcess(['git', *args], 2, stdout='', stderr='unstaged unavailable')
                 return subprocess.CompletedProcess(['git', *args], 1 if reason == 'tracked-runtime-diff' else 0,
                                                    stdout='', stderr='')
-            if args == ['diff', '--cached', '--quiet', '--']:
+            if args == ['diff', '--cached', '--quiet', '--', *probe.CAPTURE_SOURCE_PATHS]:
                 if reason == 'staged-command-failed':
                     return subprocess.CompletedProcess(['git', *args], 2, stdout='', stderr='staged unavailable')
                 return subprocess.CompletedProcess(['git', *args], 1 if reason == 'staged-runtime-diff' else 0,
                                                    stdout='', stderr='')
+            if args == ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--',
+                        *probe.CAPTURE_SOURCE_PATHS]:
+                if reason == 'status-command-failed':
+                    return subprocess.CompletedProcess(['git', *args], 2, stdout='', stderr='status unavailable')
+                return subprocess.CompletedProcess(
+                    ['git', *args], 0,
+                    stdout='?? lib/untracked_capture_source.py\0' if reason == 'untracked-source-drift' else '',
+                    stderr='',
+                )
+            if args == ['rev-parse', 'HEAD:lib']:
+                if reason == 'lib-tree-command-failed':
+                    return subprocess.CompletedProcess(['git', *args], 2, stdout='', stderr='lib tree unavailable')
+                return subprocess.CompletedProcess(['git', *args], 0, stdout='a' * 40 + '\n', stderr='')
+            if args == ['rev-parse', 'HEAD:tests/agentic_context/off_baseline_probe.py']:
+                if reason == 'probe-blob-command-failed':
+                    return subprocess.CompletedProcess(['git', *args], 2, stdout='', stderr='probe blob unavailable')
+                return subprocess.CompletedProcess(['git', *args], 0, stdout='b' * 40 + '\n', stderr='')
+            if args == ['rev-parse', 'HEAD:tests/__init__.py']:
+                if reason == 'tests-package-blob-command-failed':
+                    return subprocess.CompletedProcess(['git', *args], 2, stdout='', stderr='tests package unavailable')
+                return subprocess.CompletedProcess(['git', *args], 0, stdout='c' * 40 + '\n', stderr='')
             raise AssertionError(f'unexpected git provenance call: {args}')
 
         monkeypatch.setattr(probe, '_git', fake_git, raising=False)
         expected = {
-            'head-mismatch': 'HEAD mismatch',
-            'tracked-runtime-diff': 'tracked runtime diff',
-            'staged-runtime-diff': 'staged runtime diff',
-            'head-command-failed': 'cannot resolve HEAD',
-            'unstaged-command-failed': 'cannot inspect tracked runtime diff',
-            'staged-command-failed': 'cannot inspect staged runtime diff',
+            'baseline-not-ancestor': 'does not contain frozen anchor',
+            'ancestry-command-failed': 'cannot verify baseline ancestry',
+            'tracked-runtime-diff': 'tracked capture-source diff',
+            'staged-runtime-diff': 'staged capture-source diff',
+            'untracked-source-drift': 'untracked capture-source drift',
+            'unstaged-command-failed': 'cannot inspect tracked capture-source diff',
+            'staged-command-failed': 'cannot inspect staged capture-source diff',
+            'status-command-failed': 'cannot inspect untracked capture-source drift',
+            'lib-tree-command-failed': 'cannot resolve capture input lib tree',
+            'probe-blob-command-failed': 'cannot resolve capture input probe blob',
+            'tests-package-blob-command-failed': 'cannot resolve capture input tests package blob',
         }[reason]
         with pytest.raises(RuntimeError, match=expected):
-            probe.compute_manifest({'prompt_utf8': b'fixture'})
+            probe.compute_manifest({name: b'fixture' for name in probe.ARTIFACT_NAMES})
+
+    def test_untracked_importable_capture_source_is_rejected(self, monkeypatch):
+        """A clean commit cannot publish when an untracked module can alter the capture."""
+        import tests.agentic_context.off_baseline_probe as probe
+
+        head = subprocess.run(
+            ['git', 'rev-parse', 'HEAD'], cwd=probe._PROJECT_ROOT, text=True,
+            capture_output=True, check=True,
+        ).stdout.strip()
+        monkeypatch.setattr(probe, 'BASELINE_COMMIT', head)
+        real_git = probe._git
+
+        def ignore_old_global_diff(args):
+            if args in (['diff', '--quiet', '--'], ['diff', '--cached', '--quiet', '--']):
+                return subprocess.CompletedProcess(['git', *args], 0, stdout='', stderr='')
+            return real_git(args)
+
+        monkeypatch.setattr(probe, '_git', ignore_old_global_diff)
+        untracked = probe._PROJECT_ROOT / 'lib' / '_off_baseline_untracked_capture_source.py'
+        assert not untracked.exists()
+        untracked.write_text('CAPTURE_SOURCE_DRIFT = True\n', encoding='utf-8')
+        try:
+            with pytest.raises(RuntimeError, match='untracked capture-source drift'):
+                probe.compute_manifest({name: b'fixture' for name in probe.ARTIFACT_NAMES})
+        finally:
+            untracked.unlink(missing_ok=True)
+
+    def test_save_rechecks_source_drift_immediately_before_publish(self, monkeypatch, tmp_path):
+        """A source file appearing after validation cannot cross the final publish boundary."""
+        import tests.agentic_context.off_baseline_probe as probe
+
+        head = subprocess.run(
+            ['git', 'rev-parse', 'HEAD'], cwd=probe._PROJECT_ROOT, text=True,
+            capture_output=True, check=True,
+        ).stdout.strip()
+        monkeypatch.setattr(probe, 'BASELINE_COMMIT', head)
+        real_git = probe._git
+
+        def ignore_old_global_diff(args):
+            if args in (['diff', '--quiet', '--'], ['diff', '--cached', '--quiet', '--']):
+                return subprocess.CompletedProcess(['git', *args], 0, stdout='', stderr='')
+            return real_git(args)
+
+        monkeypatch.setattr(probe, '_git', ignore_old_global_diff)
+        artifacts = {name: f'fixture-{name}'.encode('utf-8') for name in probe.ARTIFACT_NAMES}
+        evidence = {
+            'archive_db_writes': 0, 'event_external_persist': 0, 'l0_file_writes': 0,
+            'network_transport_calls': {'httpx_client_send': 0, 'httpx_async_client_send': 0,
+                                        'requests_session_send': 0},
+            'project_files_unchanged': True, 'temporary_directory_removed': True,
+        }
+        monkeypatch.setattr(probe, 'capture_baseline_with_evidence', lambda: (artifacts, evidence))
+        real_validate = probe._validate_staged_fixtures
+        untracked = probe._PROJECT_ROOT / 'lib' / '_off_baseline_publish_window_source.py'
+        assert not untracked.exists()
+
+        def validate_then_introduce_source_drift(staged_dir, captured_evidence):
+            real_validate(staged_dir, captured_evidence)
+            untracked.write_text('PUBLISH_WINDOW_SOURCE_DRIFT = True\n', encoding='utf-8')
+
+        monkeypatch.setattr(probe, '_validate_staged_fixtures', validate_then_introduce_source_drift)
+        try:
+            with pytest.raises(RuntimeError, match='untracked capture-source drift'):
+                probe.save_fixtures(tmp_path / 'must-not-publish')
+        finally:
+            untracked.unlink(missing_ok=True)
+
+    def test_httpx_is_declared_as_a_direct_runtime_dependency(self):
+        """The probe imports httpx directly, so a clean install cannot rely on mcp's transitive extra."""
+        requirements = (Path(__file__).resolve().parents[2] / 'requirements.txt').read_text(encoding='utf-8')
+        assert any(line.strip().lower().startswith('httpx>=0.27.1,<1.0.0')
+                   for line in requirements.splitlines())
 
     def test_save_checks_provenance_before_artifact_capture(self, monkeypatch, tmp_path):
         """Dirty provenance must abort before capture or publication begins."""
@@ -1249,7 +1507,7 @@ class TestFinalReviewRegressionGuards:
             probe, 'capture_baseline_with_evidence',
             lambda: pytest.fail('artifact capture must not start after provenance rejection'),
         )
-        with pytest.raises(RuntimeError, match='cannot resolve HEAD'):
+        with pytest.raises(RuntimeError, match='cannot verify baseline ancestry'):
             probe.save_fixtures(tmp_path / 'must-not-publish')
 
 

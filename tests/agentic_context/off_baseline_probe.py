@@ -27,7 +27,15 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-BASELINE_COMMIT = '429de52aa4dbf0b52acc164e58112d99b94cbd6a'
+# This is the historical off-byte baseline anchor, not the commit currently
+# running publication.  Requiring HEAD itself would make a publisher commit
+# self-referential because the publisher first appears in this history.
+BASELINE_COMMIT = 'f39cebadcc82434b5690b3a9b2a21e3b43d29734'
+CAPTURE_SOURCE_PATHS = (
+    'lib',
+    'tests/__init__.py',
+    'tests/agentic_context/off_baseline_probe.py',
+)
 ARTIFACT_NAMES = (
     'prompt_utf8', 'tool_schema_utf8', 'l0_output_utf8',
     'l1_output_utf8', 'l2_output_utf8', 'l3_output_utf8',
@@ -39,10 +47,16 @@ _FORMAL_FIXTURE_ROOT = _PROJECT_ROOT / 'tests' / 'agentic_context' / 'fixtures' 
 _L2_USAGE_CONV_ID = 'conv_off_baseline_l2'
 _L3_USAGE_CONV_ID = 'conv_off_baseline_l3'
 
-# Verified against the local Darwin SDK's sys/stdio.h.  Keep the constants
-# named so the two distinct publication contracts remain auditable.
+# Semantic publication operations.  Darwin and Linux map the exclusive flag
+# differently, but both provide an atomic no-replace and exchange primitive.
 RENAME_SWAP = 0x00000002
 RENAME_EXCL = 0x00000004
+_LINUX_RENAME_NOREPLACE = 0x00000001
+_LINUX_RENAME_EXCHANGE = 0x00000002
+_DIRECTORY_OPEN_FLAGS = (
+    os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+)
+_FILE_OPEN_FLAGS = os.O_WRONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0)
 _TEMP_CLEANUP_ATTEMPTS = 3
 _TEMP_CLEANUP_RETRY_SECONDS = 0.01
 
@@ -431,30 +445,87 @@ def _git(args: list[str]) -> subprocess.CompletedProcess[str]:
         raise RuntimeError(f'baseline provenance git invocation failed: {exc}') from exc
 
 
+def _is_git_object_id(value: str) -> bool:
+    return len(value) in (40, 64) and all(char in '0123456789abcdef' for char in value)
+
+
+def _git_object_id(revision: str, *, label: str) -> str:
+    result = _git(['rev-parse', revision])
+    if result.returncode != 0:
+        raise RuntimeError(f'baseline provenance cannot resolve {label}: {result.stderr.strip()}')
+    object_id = result.stdout.strip()
+    if not _is_git_object_id(object_id):
+        raise RuntimeError(f'baseline provenance returned invalid {label}: {object_id!r}')
+    return object_id
+
+
 def _verified_baseline_commit() -> str:
-    """Fail closed unless this checkout is exactly the frozen baseline."""
-    head = _git(['rev-parse', 'HEAD'])
-    if head.returncode != 0:
-        raise RuntimeError(f'baseline provenance cannot resolve HEAD: {head.stderr.strip()}')
-    actual = head.stdout.strip()
-    if actual != BASELINE_COMMIT:
-        raise RuntimeError(f'baseline provenance HEAD mismatch: expected {BASELINE_COMMIT}, got {actual}')
-    for args, label in ((['diff', '--quiet', '--'], 'tracked runtime diff'),
-                        (['diff', '--cached', '--quiet', '--'], 'staged runtime diff')):
+    """Prove a clean descendant checkout before capture or publication."""
+    ancestor = _git(['merge-base', '--is-ancestor', BASELINE_COMMIT, 'HEAD'])
+    if ancestor.returncode == 1:
+        raise RuntimeError(
+            f'baseline provenance HEAD does not contain frozen anchor {BASELINE_COMMIT}')
+    if ancestor.returncode != 0:
+        raise RuntimeError(
+            f'baseline provenance cannot verify baseline ancestry: {ancestor.stderr.strip()}')
+    for args, label in (
+        (['diff', '--quiet', '--', *CAPTURE_SOURCE_PATHS], 'tracked capture-source diff'),
+        (['diff', '--cached', '--quiet', '--', *CAPTURE_SOURCE_PATHS], 'staged capture-source diff'),
+    ):
         result = _git(args)
         if result.returncode == 1:
             raise RuntimeError(f'baseline provenance rejected {label}')
         if result.returncode != 0:
             raise RuntimeError(f'baseline provenance cannot inspect {label}: {result.stderr.strip()}')
-    return actual
+    status = _git([
+        'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', *CAPTURE_SOURCE_PATHS,
+    ])
+    if status.returncode != 0:
+        raise RuntimeError(
+            'baseline provenance cannot inspect untracked capture-source drift: '
+            f'{status.stderr.strip()}')
+    records = [record for record in status.stdout.split('\0') if record]
+    if records:
+        if any(record.startswith('?? ') for record in records):
+            raise RuntimeError('baseline provenance rejected untracked capture-source drift')
+        raise RuntimeError('baseline provenance rejected capture-source status drift')
+    return BASELINE_COMMIT
 
 
-def compute_manifest(artifacts: dict[str, bytes]) -> dict[str, Any]:
-    source_commit = _verified_baseline_commit()
+def _capture_provenance() -> dict[str, str]:
+    """Return committed identities for every source surface used by capture."""
+    return {
+        'source_baseline_commit': _verified_baseline_commit(),
+        'lib_tree': _git_object_id('HEAD:lib', label='capture input lib tree'),
+        'probe_blob': _git_object_id(
+            'HEAD:tests/agentic_context/off_baseline_probe.py',
+            label='capture input probe blob',
+        ),
+        'tests_package_blob': _git_object_id(
+            'HEAD:tests/__init__.py',
+            label='capture input tests package blob',
+        ),
+    }
+
+
+def compute_manifest(artifacts: dict[str, bytes], *, provenance: dict[str, str] | None = None) -> dict[str, Any]:
+    provenance = _capture_provenance() if provenance is None else provenance
+    expected_provenance = {
+        'source_baseline_commit', 'lib_tree', 'probe_blob', 'tests_package_blob',
+    }
+    if set(provenance) != expected_provenance or not all(
+            _is_git_object_id(value) for value in provenance.values()):
+        raise RuntimeError('baseline provenance capture input identity is invalid')
     if tuple(artifacts) != ARTIFACT_NAMES:
         raise ValueError('artifact set/order does not match TASK-001 contract')
     return {
-        'fixture_version': 'off-baseline-v1', 'source_baseline_commit': source_commit,
+        'fixture_version': 'off-baseline-v1',
+        'source_baseline_commit': provenance['source_baseline_commit'],
+        'capture_input': {
+            'lib_tree': provenance['lib_tree'],
+            'probe_blob': provenance['probe_blob'],
+            'tests_package_blob': provenance['tests_package_blob'],
+        },
         'captured_at': _fixed_datetime().isoformat().replace('+00:00', 'Z'),
         'artifacts': {name: {'filename': _ARTIFACT_FILENAMES[name], 'byte_length': len(content),
                              'sha256': hashlib.sha256(content).hexdigest()}
@@ -477,6 +548,19 @@ def _validate_staged_fixtures(staged_dir: Path, evidence: dict[str, Any]) -> Non
         raise RuntimeError('probe side-effect evidence rejected fixture publication')
     if not evidence['project_files_unchanged'] or not evidence['temporary_directory_removed']:
         raise RuntimeError('probe filesystem isolation evidence rejected fixture publication')
+
+
+def _validate_staged_capture_provenance(staged_dir: Path, provenance: dict[str, str]) -> None:
+    """Require the staged manifest to attest to the exact captured source state."""
+    manifest = json.loads((staged_dir / 'manifest.json').read_text(encoding='utf-8'))
+    expected_capture_input = {
+        'lib_tree': provenance['lib_tree'],
+        'probe_blob': provenance['probe_blob'],
+        'tests_package_blob': provenance['tests_package_blob'],
+    }
+    if (manifest.get('source_baseline_commit') != provenance['source_baseline_commit']
+            or manifest.get('capture_input') != expected_capture_input):
+        raise RuntimeError('staged fixture manifest capture provenance mismatch')
 
 
 class FixturePublicationConflict(RuntimeError):
@@ -511,23 +595,151 @@ def _path_identity(path: Path) -> tuple[int, int, int] | None:
     return info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode)
 
 
+def _fd_identity(directory_fd: int) -> tuple[int, int, int]:
+    info = os.fstat(directory_fd)
+    return info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode)
+
+
+def _identity_at(directory_fd: int, name: str) -> tuple[int, int, int] | None:
+    try:
+        info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode)
+
+
+def _restore_unexpected_claim(directory_fd: int, claim_name: str, original_name: str,
+                              actual_identity: tuple[int, int, int], *, label: str,
+                              display_path: Path) -> None:
+    """Restore a replacement atomically when a claim moved the wrong inode."""
+    if _identity_at(directory_fd, claim_name) != actual_identity:
+        raise FixturePublicationConflict(
+            f'{label} child cleanup conflict; retained replacement at {display_path / claim_name}')
+    try:
+        _renameatx_np(directory_fd, claim_name, directory_fd, original_name, RENAME_EXCL)
+    except BaseException as error:
+        raise FixturePublicationConflict(
+            f'{label} child cleanup conflict; retained replacement at {display_path / original_name} '
+            f'and claim at {display_path / claim_name}') from error
+    if _identity_at(directory_fd, original_name) != actual_identity:
+        raise FixturePublicationConflict(
+            f'{label} child cleanup conflict; rollback identity mismatch at '
+            f'{display_path / original_name}')
+
+
+def _claim_child(directory_fd: int, name: str, *, label: str,
+                 display_path: Path) -> tuple[str, tuple[int, int, int]] | None:
+    """Atomically move one child into an opaque name before any recursive work."""
+    expected_identity = _identity_at(directory_fd, name)
+    if expected_identity is None:
+        return None
+    for _attempt in range(3):
+        claim_name = f'.tofu-cleanup-{uuid.uuid4().hex}'
+        try:
+            _renameatx_np(directory_fd, name, directory_fd, claim_name, RENAME_EXCL)
+        except FileNotFoundError:
+            return None
+        except FileExistsError:
+            continue
+        actual_identity = _identity_at(directory_fd, claim_name)
+        if actual_identity != expected_identity:
+            if actual_identity is None:
+                raise FixturePublicationConflict(
+                    f'{label} child cleanup conflict; claim disappeared at {display_path / claim_name}')
+            _restore_unexpected_claim(
+                directory_fd, claim_name, name, actual_identity,
+                label=label, display_path=display_path,
+            )
+            raise FixturePublicationConflict(
+                f'{label} child cleanup conflict; retained replacement at {display_path / name} '
+                f'(expected={expected_identity!r}, actual={actual_identity!r})')
+        return claim_name, expected_identity
+    raise FixturePublicationConflict(
+        f'{label} child cleanup claim collision; retained directory at {display_path}')
+
+
+def _truncate_claimed_file(directory_fd: int, claim_name: str, original_name: str,
+                           expected_identity: tuple[int, int, int], *, label: str,
+                           display_path: Path) -> None:
+    """Clear a claimed regular file through its FD, never through a pathname."""
+    try:
+        file_fd = os.open(claim_name, _FILE_OPEN_FLAGS, dir_fd=directory_fd)
+    except FileNotFoundError as error:
+        raise FixturePublicationConflict(
+            f'{label} child cleanup conflict; claim disappeared at {display_path / claim_name}') from error
+    try:
+        actual_identity = _fd_identity(file_fd)
+        if actual_identity == expected_identity:
+            os.ftruncate(file_fd, 0)
+            return
+    finally:
+        os.close(file_fd)
+    _restore_unexpected_claim(
+        directory_fd, claim_name, original_name, actual_identity,
+        label=label, display_path=display_path,
+    )
+    raise FixturePublicationConflict(
+        f'{label} child cleanup conflict; retained replacement at {display_path / original_name} '
+        f'(expected={expected_identity!r}, actual={actual_identity!r})')
+
+
+def _clear_claimed_directory_fd(directory_fd: int, display_path: Path, *, label: str) -> None:
+    """Clear claimed contents while retaining every terminal pathname safely.
+
+    Each child is atomically moved to an opaque sibling before recursion.  A
+    terminal unlink/rmdir cannot be tied to an inode on POSIX, so claimed names
+    remain as empty directory/file quarantines instead of risking a replacement
+    path.  Symlinks and special files are never followed.
+    """
+    with os.scandir(directory_fd) as entries:
+        names = [entry.name for entry in entries]
+    for name in names:
+        claimed = _claim_child(directory_fd, name, label=label, display_path=display_path)
+        if claimed is None:
+            continue
+        claim_name, expected_identity = claimed
+        mode = expected_identity[2]
+        if mode == stat.S_IFDIR:
+            try:
+                child_fd = os.open(claim_name, _DIRECTORY_OPEN_FLAGS, dir_fd=directory_fd)
+            except FileNotFoundError as error:
+                raise FixturePublicationConflict(
+                    f'{label} child cleanup conflict; claim disappeared at '
+                    f'{display_path / claim_name}') from error
+            try:
+                actual_identity = _fd_identity(child_fd)
+                if actual_identity != expected_identity:
+                    pass
+                else:
+                    _clear_claimed_directory_fd(
+                        child_fd, display_path / claim_name, label=label)
+            finally:
+                os.close(child_fd)
+            if actual_identity != expected_identity:
+                _restore_unexpected_claim(
+                    directory_fd, claim_name, name, actual_identity,
+                    label=label, display_path=display_path,
+                )
+                raise FixturePublicationConflict(
+                    f'{label} child cleanup conflict; retained replacement at '
+                    f'{display_path / name}')
+        elif mode == stat.S_IFREG:
+            _truncate_claimed_file(
+                directory_fd, claim_name, name, expected_identity,
+                label=label, display_path=display_path,
+            )
+
+
 def _remove_claimed_directory(path: Path, expected_identity: tuple[int, int, int], *, label: str) -> None:
     """Clear an identity-bound tree and classify its retained top-level path."""
-    directory_fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    directory_fd = os.open(path, _DIRECTORY_OPEN_FLAGS)
     try:
-        info = os.fstat(directory_fd)
-        opened_identity = info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode)
+        opened_identity = _fd_identity(directory_fd)
         if opened_identity != expected_identity:
             raise FixturePublicationConflict(
                 f'{label} cleanup conflict; retained replacement at {path} '
                 f'(expected={expected_identity!r}, actual={opened_identity!r})')
-
-        def raise_cleanup_error(_function, _failed_path, exc_info) -> None:
-            raise exc_info[1]
-
-        # Python 3.11's fd-based helper scans and removes children relative to
-        # ``directory_fd``; it never descends through a replacement of ``path``.
-        shutil._rmtree_safe_fd(directory_fd, str(path), raise_cleanup_error)
+        _clear_claimed_directory_fd(directory_fd, path, label=label)
     finally:
         os.close(directory_fd)
     retained_identity = _path_identity(path)
@@ -536,8 +748,8 @@ def _remove_claimed_directory(path: Path, expected_identity: tuple[int, int, int
             f'{label} cleanup conflict; retained replacement at {path} '
             f'(expected={expected_identity!r}, actual={retained_identity!r})')
     raise FixtureCleanupRetained(
-        f'{label} cleanup retained empty quarantine at {path}; '
-        'no identity-bound top-level directory removal is available',
+        f'{label} cleanup retained cleared quarantine at {path}; '
+        'no identity-bound terminal removal is available',
         retained_path=path,
     )
 
@@ -548,9 +760,8 @@ def _cleanup_owned_directory(path: Path, expected_identity: tuple[int, int, int]
     ``renamex_np(RENAME_EXCL)`` claims the directory into a fresh sibling before
     recursive removal.  If a concurrent writer replaced ``path`` after the
     identity check, the candidate is restored to its original name and cleanup
-    fails closed.  After identity-bound content removal, Darwin provides no
-    identity-bound top-level removal, so the empty quarantine is retained and
-    reported through ``FixtureCleanupRetained``.
+    fails closed.  After identity-bound content clearing, terminal names remain
+    as quarantines because neither Darwin nor Linux offers inode-bound removal.
     """
     actual_identity = _path_identity(path)
     if actual_identity != expected_identity:
@@ -618,16 +829,47 @@ def _raise_after_staging_cleanup(primary_error: BaseException, staged_dir: Path,
     raise primary_error
 
 
-def _renamex_np(source: Path, target: Path, flags: int) -> None:
-    """Use Darwin's atomic directory rename primitive or fail closed."""
-    if sys.platform != 'darwin':
-        raise OSError(errno.ENOTSUP, 'atomic directory rename is unavailable', str(target))
-    renamex_np = ctypes.CDLL(None, use_errno=True).renamex_np
-    renamex_np.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
-    renamex_np.restype = ctypes.c_int
-    if renamex_np(os.fsencode(source), os.fsencode(target), flags) != 0:
+def _renameatx_np(source_fd: int, source_name: str, target_fd: int, target_name: str,
+                  flags: int) -> None:
+    """Run the platform's atomic no-replace/exchange primitive relative to directory FDs."""
+    if flags not in (RENAME_SWAP, RENAME_EXCL):
+        raise ValueError(f'unsupported atomic rename flags: {flags!r}')
+    if not source_name or not target_name or '/' in source_name or '/' in target_name:
+        raise ValueError('atomic rename names must be single directory entries')
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == 'darwin':
+        native_flags = flags
+        try:
+            rename = libc.renameatx_np
+        except AttributeError as error:
+            raise OSError(errno.ENOTSUP, 'atomic directory rename is unavailable') from error
+        rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    elif sys.platform.startswith('linux'):
+        native_flags = _LINUX_RENAME_EXCHANGE if flags == RENAME_SWAP else _LINUX_RENAME_NOREPLACE
+        try:
+            rename = libc.renameat2
+        except AttributeError as error:
+            raise OSError(errno.ENOTSUP, 'atomic directory rename is unavailable') from error
+        rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    else:
+        raise OSError(errno.ENOTSUP, 'atomic directory rename is unavailable')
+    rename.restype = ctypes.c_int
+    if rename(source_fd, os.fsencode(source_name), target_fd, os.fsencode(target_name), native_flags) != 0:
         error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error), str(target))
+        raise OSError(error, os.strerror(error), target_name)
+
+
+def _renamex_np(source: Path, target: Path, flags: int) -> None:
+    """Atomically rename sibling paths through directory FDs on macOS or Linux."""
+    source_parent_fd = os.open(source.parent, _DIRECTORY_OPEN_FLAGS)
+    try:
+        target_parent_fd = os.open(target.parent, _DIRECTORY_OPEN_FLAGS)
+        try:
+            _renameatx_np(source_parent_fd, source.name, target_parent_fd, target.name, flags)
+        finally:
+            os.close(target_parent_fd)
+    finally:
+        os.close(source_parent_fd)
 
 
 def _publish_no_force(staged_dir: Path, target: Path) -> None:
@@ -679,13 +921,16 @@ def save_fixtures(output_dir: str | Path, *, force: bool = False) -> dict[str, A
     if not force and target_existed_at_entry:
         raise FileExistsError(f'refusing to publish into existing fixture target: {target}')
 
-    # Reject a dirty/mismatched source before doing any artifact capture.
-    _verified_baseline_commit()
+    # Snapshot committed inputs before capture, then require the same identities
+    # both immediately after capture and immediately before publication.
+    initial_provenance = _capture_provenance()
     artifacts, captured_evidence = capture_baseline_with_evidence()
     evidence = dict(captured_evidence)
     evidence['retained_quarantine_paths'] = []
-    # Re-check after capture so a concurrent tracked change cannot be published.
-    manifest = compute_manifest(artifacts)
+    post_capture_provenance = _capture_provenance()
+    if post_capture_provenance != initial_provenance:
+        raise RuntimeError('baseline provenance capture input changed during artifact capture')
+    manifest = compute_manifest(artifacts, provenance=post_capture_provenance)
     staged_dir = Path(tempfile.mkdtemp(prefix=f'.{target.name}.stage-', dir=target.parent))
     staging_identity = _path_identity(staged_dir)
     if staging_identity is None:
@@ -694,6 +939,10 @@ def save_fixtures(output_dir: str | Path, *, force: bool = False) -> dict[str, A
     try:
         _write_staged_fixtures(staged_dir, artifacts, manifest)
         _validate_staged_fixtures(staged_dir, evidence)
+        _validate_staged_capture_provenance(staged_dir, post_capture_provenance)
+        final_provenance = _capture_provenance()
+        if final_provenance != post_capture_provenance:
+            raise RuntimeError('baseline provenance capture input changed before fixture publication')
         if not target_existed_at_entry:
             # This includes force=True: a racing creator must win rather than be
             # overwritten.  The no-replace primitive publishes the whole directory.
