@@ -28,7 +28,6 @@
       "SCHEMA_VIOLATION",
       "TOOL_CALL_ID_CONFLICT",
       "STATE_DEGRADED",
-      "NOT_AVAILABLE_CP001C",
       "RECEIPT_NOT_SMALLER"
     ],
     "deferred": [
@@ -1393,20 +1392,6 @@
       }
     }
   ],
-  "rehydrate_stub": {
-    "tool_call_id": "call_rh_0001",
-    "args": {
-      "checkpoint_id": "cp1_any",
-      "max_tokens": 1000,
-      "reason": "need detail"
-    },
-    "expect": {
-      "status": "REJECTED",
-      "code": "NOT_AVAILABLE_CP001C",
-      "store_loads_max": 0,
-      "archive_calls": 0
-    }
-  },
   "scope_identity": {
     "payload_keys": [
       "branch",

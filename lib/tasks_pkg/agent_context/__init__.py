@@ -1,14 +1,19 @@
 """Agentic context (TASK-001): mode resolution, task-local state, dynamic
-Context-tool assembly at clean round boundaries (CP-001A), and the
-checkpoint candidate + archive/rev-CAS apply path (CP-001B).
+Context-tool assembly at clean round boundaries (CP-001A), checkpoint
+candidate + archive/rev-CAS apply (CP-001B), and verified rehydrate plus
+terminal DEGRADED handling (CP-001C).
 
 CP-001A covers ``off/auto/on`` activation, the INACTIVE -> ACTIVE state
-transition and isolated tool assembly. CP-001B adds: validated task-local
-candidates (context_checkpoint), the framework-side segment selection and
-prompt/raw two-form mapping, the archive-before-CAS raw rewrite with the
-atomic APPLIED marker, the terminal DEGRADED state, and the fail-closed
-context_rehydrate stub. It does NOT implement rehydrate execution or the
-full DEGRADED matrix (CP-001C), and never touches Langfuse.
+transition and isolated tool assembly. CP-001B adds validated task-local
+candidates (context_checkpoint), framework-side segment selection,
+prompt/raw two-form mapping, and the archive-before-CAS raw rewrite with an
+atomic APPLIED marker. CP-001C restores only verified APPLIED receipts from
+the same conversation and scope in bounded pages; cursor, receipt, or archive
+invariant failures enter terminal DEGRADED, and the full DEGRADED matrix is
+covered. CP-001D adds the Langfuse thin adapter
+(``langfuse_adapter.emit_task_trace``): one task-local, fail-open, bounded,
+idempotent telemetry emission wired into the terminal persist hook, exporting
+only PRD §12.2 allowlisted fields.
 """
 
 from lib.tasks_pkg.agent_context.activation import (

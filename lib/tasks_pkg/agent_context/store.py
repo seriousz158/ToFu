@@ -15,7 +15,11 @@ from lib.log import get_logger
 
 logger = get_logger(__name__)
 
-__all__ = ['load_raw_conversation', 'cas_rewrite_conversation']
+__all__ = [
+    'load_raw_conversation',
+    'load_transcript_archive',
+    'cas_rewrite_conversation',
+]
 
 
 def load_raw_conversation(conv_id):
@@ -45,6 +49,35 @@ def load_raw_conversation(conv_id):
                        (conv_id or '')[:8], e)
         messages = []
     return messages, int(rev or 0)
+
+
+def load_transcript_archive(archive_id, conv_id) -> list | None:
+    """Read one transcript archive only when both archive and conversation match.
+
+    This is deliberately a narrow read seam: an archive id alone is never a
+    sufficient authority to retrieve another conversation's retained history.
+    """
+    import json
+    from lib.database import DOMAIN_CHAT, get_thread_db
+
+    db = get_thread_db(DOMAIN_CHAT)
+    row = db.execute(
+        'SELECT messages_json FROM transcript_archive WHERE id=? AND conv_id=?',
+        (archive_id, conv_id),
+    ).fetchone()
+    if not row:
+        return None
+    try:
+        raw = row['messages_json'] if 'messages_json' in row.keys() else row[0]
+    except (AttributeError, IndexError, KeyError, TypeError):
+        return None
+    try:
+        messages = json.loads(raw or '[]')
+    except (ValueError, TypeError) as e:
+        logger.warning('[AgenticContext:Store] archive parse failed id=%s: %s',
+                       archive_id, e)
+        return None
+    return messages if isinstance(messages, list) else None
 
 
 def cas_rewrite_conversation(conv_id, messages, expected_rev) -> int:

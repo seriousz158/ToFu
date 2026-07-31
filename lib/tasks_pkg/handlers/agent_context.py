@@ -33,15 +33,18 @@ def _handle_context_checkpoint(task, tc, fn_name, tc_id, fn_args, rn,
 
 
 @tool_registry.handler('context_rehydrate', category='agentic-context',
-                       description='Restore an applied checkpoint archive '
-                                   '(fail-closed until CP-001C)')
+                       description='Restore one verified, bounded page from '
+                                   'an applied checkpoint archive')
 def _handle_context_rehydrate(task, tc, fn_name, tc_id, fn_args, rn,
                               round_entry, cfg, project_path,
                               project_enabled, all_tools=None):
     from lib.tasks_pkg.agent_context.checkpoint import rehydrate_tool_result
+    llm_round = round_entry.get('llmRound') if isinstance(round_entry, dict) else None
+    rehydrate_round = llm_round if type(llm_round) is int else rn
     return simple_call(
         task, fn_name, fn_args, rn, round_entry, tc_id,
         executor=lambda _fn, _args: rehydrate_tool_result(
-            task=task, tool_call_id=tc_id, fn_args=fn_args, round_num=rn),
+            task=task, tool_call_id=tc_id, fn_args=fn_args,
+            round_num=rehydrate_round),
         source='AgenticContext', icon='🧷', badge='rehydrate',
         title='Context rehydrate')

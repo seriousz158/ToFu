@@ -1,0 +1,26 @@
+{
+  "fixture_version": "degraded-matrix-v1",
+  "description": "TASK-001 CP-001C terminal DEGRADED triggers and normal non-triggers while L2/L3 remain available.",
+  "expected_external_network_calls": 0,
+  "degraded_triggers": [
+    {"name": "single_writer_lost", "reason": "SINGLE_WRITER_LOST"},
+    {"name": "archive_failure", "reason": "ARCHIVE_FAILED"},
+    {"name": "snapshot_or_cache_boundary_invalid", "reason": "SCOPE_MISMATCH"},
+    {"name": "cas_exhausted", "reason": "CAS_EXHAUSTED"},
+    {"name": "candidate_crosses_tool_pair", "reason": "SINGLE_WRITER_LOST"},
+    {"name": "rehydrate_invariant", "reason": "REHYDRATE_INVARIANT"},
+    {"name": "context_assembly_exception", "reason": "APPLY_ERROR"}
+  ],
+  "normal_non_triggers": [
+    "below_threshold",
+    "pre_activation_concurrency",
+    "schema_violation",
+    "normal_defer_or_reject",
+    "first_item_budget_rejection",
+    "cursor_expired",
+    "langfuse_fault"
+  ],
+  "caller_tools": ["read_files", "bash"],
+  "l2_l3_sentinels": ["L2_SENTINEL", "L3_SENTINEL"],
+  "l2_l3_real_paths": ["run_compaction_pipeline", "prompt_too_long_reactive_compact_chain"]
+}

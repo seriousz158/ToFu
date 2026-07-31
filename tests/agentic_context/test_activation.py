@@ -362,17 +362,136 @@ def test_activation_mode_and_single_writer_matrix():
 
 
 @pytest.mark.unit
+def test_active_reverification_loses_single_writer_matrix():
+    """TEST-001-06/CP-001C: every single-writer condition lost while ACTIVE.
+
+    The ACTIVE short-circuit re-proves the full single-writer state at each
+    safe assembly boundary. Losing ANY condition — latest-task, parallel
+    (branch) entry, swarm flag, swarm auto-continue, a live swarm session,
+    a pending swarm inbox, or an unclosed tool pair — is terminal:
+    DEGRADED(SINGLE_WRITER_LOST), only the two Context schemas are removed,
+    caller tools keep object identity, order and content.
+    """
+    from lib import agent_inbox
+    from lib.tasks_pkg.agent_context.activation import (
+        maybe_activate_context_tools)
+    from lib.tasks_pkg.agent_context.tool_defs import context_tool_schemas
+    from lib.tasks_pkg.manager import _state as mstate
+
+    model = 'gpt-4o-mini'
+    network_calls = {
+        'httpx_client_send': 0,
+        'httpx_async_client_send': 0,
+        'requests_session_send': 0,
+    }
+
+    def _blocked(counter_key: str):
+        def _send(*args, **kwargs):
+            network_calls[counter_key] += 1
+            raise AssertionError(
+                f'external network transport reached: {counter_key}')
+        return _send
+
+    cases = [
+        'latest_task_lost',
+        'parallel_entry',
+        'swarm_flag',
+        'swarm_auto_continue',
+        'live_swarm_session',
+        'pending_swarm_inbox',
+        'unclosed_tool_pair',
+    ]
+
+    with patch('httpx.Client.send', _blocked('httpx_client_send')), \
+         patch('httpx.AsyncClient.send', _blocked('httpx_async_client_send')), \
+         patch('requests.Session.send', _blocked('requests_session_send')):
+        for case in cases:
+            conv_id = f'conv_ac_reverify_{case}'
+            task_id = f'task_ac_reverify_{case}'
+            cfg = {'agenticContextMode': 'on'}
+            caller_tools = _build_caller_tools(['read_files', 'bash'])
+            caller_snapshot = copy.deepcopy(caller_tools)
+            active_tools = caller_tools + context_tool_schemas()
+            task = {
+                'id': task_id, 'convId': conv_id, 'status': 'running',
+                'aborted': False, 'config': cfg, 'messages': [],
+                '_agenticContextState': 'ACTIVE',
+                '_agenticContextActivationReason': 'ACTIVATED_ON',
+                '_agenticContextEstimatedInputTokens': None,
+                '_tool_schema': active_tools,
+            }
+            messages = _closed_messages()
+            swarm_registered = False
+            inbox_armed = False
+            try:
+                with mstate.tasks_lock:
+                    mstate.tasks[task_id] = task
+                mstate._record_latest_task(conv_id, task_id)
+
+                if case == 'latest_task_lost':
+                    mstate._record_latest_task(conv_id, f'{task_id}_other')
+                elif case == 'parallel_entry':
+                    task['_agenticContextParallelEntry'] = True
+                elif case == 'swarm_flag':
+                    cfg['swarmEnabled'] = True
+                elif case == 'swarm_auto_continue':
+                    cfg['_swarmAutoContinue'] = True
+                elif case == 'live_swarm_session':
+                    from lib.swarm.integration import _state as swarm_state
+                    swarm_state._set_session(conv_id, object())
+                    swarm_registered = True
+                elif case == 'pending_swarm_inbox':
+                    agent_inbox.enqueue(
+                        conv_id, '<swarm-update>wave done</swarm-update>')
+                    inbox_armed = True
+                elif case == 'unclosed_tool_pair':
+                    messages = _unclosed_messages()
+
+                returned, has_real, cap = maybe_activate_context_tools(
+                    task=task, cfg=cfg, tool_list=active_tools,
+                    has_real_tools=True, max_tool_rounds=50,
+                    model=model, messages=messages)
+
+                prefix = f'case={case}'
+                assert task['_agenticContextState'] == 'DEGRADED', prefix
+                assert (task['_agenticContextDegradedReason']
+                        == 'SINGLE_WRITER_LOST'), prefix
+                # Only the two Context schemas are stripped; the caller
+                # objects, their order and their content are untouched.
+                assert returned == caller_tools == caller_snapshot, prefix
+                assert [_tool_name(t) for t in returned] == [
+                    'read_files', 'bash'], prefix
+                assert returned[0] is caller_tools[0], prefix
+                assert returned[1] is caller_tools[1], prefix
+                assert task['_tool_schema'] == caller_tools, prefix
+                assert has_real is True and cap == 50, prefix
+            finally:
+                with mstate.tasks_lock:
+                    mstate.tasks.pop(task_id, None)
+                with mstate._conv_latest_task_lock:
+                    mstate._conv_latest_task.pop(conv_id, None)
+                if swarm_registered:
+                    from lib.swarm.integration import _state as swarm_state
+                    with swarm_state._sessions_lock:
+                        swarm_state._active_sessions.pop(conv_id, None)
+                        swarm_state._session_timestamps.pop(conv_id, None)
+                if inbox_armed:
+                    agent_inbox.clear(conv_id)
+
+    assert all(count == 0 for count in network_calls.values()), network_calls
+
+
+@pytest.mark.unit
 def test_active_reattach_invalidate_failure_fails_closed():
     """F8: ACTIVE + rebuilt base tools + usage-cache invalidate failure.
 
     A whole-turn retry rebuilds the base tool list (and overwrites
     ``task['_tool_schema']``) while the task-local state stays ACTIVE. If
     the usage-cache invalidate then fails, the re-attach path must fail
-    closed exactly like initial activation: never raise, return the
-    caller's original ``(tool_list, has_real_tools, max_tool_rounds)``
-    triple, keep ``task['_tool_schema']`` the entry-time object and freeze
-    INACTIVE / SAFETY_CHECK_ERROR / estimated None — a task must never
-    stay ACTIVE while its Context tools are missing.
+    closed into terminal DEGRADED(APPLY_ERROR), return the caller's original
+    ``(tool_list, has_real_tools, max_tool_rounds)`` triple, and keep the
+    rebuilt non-Context schema. A task must never retreat to INACTIVE after
+    it has become ACTIVE.
     """
     from lib.tasks_pkg.agent_context.activation import maybe_activate_context_tools
     from lib.tasks_pkg.manager import _state as mstate
@@ -419,16 +538,14 @@ def test_active_reattach_invalidate_failure_fails_closed():
                 has_real_tools=True, max_tool_rounds=50,
                 model=model, messages=messages)
 
-        # Fail-closed contract: the caller's original triple comes back,
-        # the entry-time schema object is kept and the state is frozen —
-        # the task must NOT stay ACTIVE while missing the Context tools.
+        # The caller's rebuilt non-Context triple comes back, but terminal
+        # DEGRADED replaces the former INACTIVE safety fallback.
         assert new_tools is rebuilt_tools
         assert new_has_real is True
         assert new_cap == 50
         assert task['_tool_schema'] is rebuilt_tools
-        assert task['_agenticContextState'] == 'INACTIVE'
-        assert task['_agenticContextActivationReason'] == 'SAFETY_CHECK_ERROR'
-        assert task['_agenticContextEstimatedInputTokens'] is None
+        assert task['_agenticContextState'] == 'DEGRADED'
+        assert task['_agenticContextDegradedReason'] == 'APPLY_ERROR'
     finally:
         with mstate.tasks_lock:
             mstate.tasks.pop(task_id, None)

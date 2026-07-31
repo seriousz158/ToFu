@@ -1,0 +1,73 @@
+{
+  "fixture_version": "otlp-canary-v1",
+  "description": "TASK-001 CP-001D privacy contract: distinct canaries are planted into every forbidden source (prompt, reply, thinking, tool result, source code, archive, absolute path, credential, error body). The test serializes the COMPLETE captured payload and asserts no canary appears anywhere in it, and that a failing/blocking emit never changes the task dict.",
+  "canaries": [
+    "CANARY_PROMPT_9F3A",
+    "CANARY_REPLY_7B2C",
+    "CANARY_THINKING_4D8E",
+    "CANARY_TOOL_RESULT_C1A5",
+    "CANARY_SOURCE_E6B0",
+    "CANARY_ARCHIVE_2F97",
+    "CANARY_PATH_3D64",
+    "CANARY_CREDENTIAL_8A1B",
+    "CANARY_ERROR_BODY_5C7F"
+  ],
+  "task": {
+    "id": "task_cp1d_canary",
+    "convId": "conv_cp1d_canary",
+    "status": "done",
+    "finishReason": "finished",
+    "model": "gpt-4o",
+    "provider_id": "openai",
+    "content": "final reply body CANARY_REPLY_7B2C",
+    "thinking": "private chain of thought CANARY_THINKING_4D8E",
+    "messages": [
+      {"role": "user", "content": "user instruction containing CANARY_PROMPT_9F3A"},
+      {"role": "assistant", "content": "assistant text CANARY_PROMPT_9F3A"}
+    ],
+    "toolRounds": [
+      {
+        "toolName": "run_command",
+        "toolArgs": "{\"command\": \"cat secret.txt\"}",
+        "toolContent": "command output CANARY_TOOL_RESULT_C1A5"
+      }
+    ],
+    "error": {"message": "failure detail CANARY_ERROR_BODY_5C7F"},
+    "config": {
+      "agenticContextMode": "off",
+      "projectPath": "/Users/alice/CANARY_PATH_3D64/tofu-repo"
+    },
+    "_sourcePath": "/Users/alice/CANARY_PATH_3D64/lib/x.py",
+    "_api_keys": {"openai": "sk-CANARY_CREDENTIAL_8A1B"},
+    "_agenticContextArchiveBlob": "archived raw conversation CANARY_ARCHIVE_2F97",
+    "_agenticSourceSnippet": "def helper(): CANARY_SOURCE_E6B0 pass",
+    "apiRounds": [
+      {
+        "round": 1,
+        "model": "gpt-4o",
+        "tag": "R1",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 10,
+          "total_tokens": 110
+        }
+      }
+    ],
+    "_agenticContextState": "INACTIVE",
+    "compactionUsage": {
+      "prompt_tokens": 1200,
+      "completion_tokens": 150,
+      "total_tokens": 1350,
+      "cache_read_tokens": 900,
+      "cache_write_tokens": 0,
+      "n_calls": 2
+    }
+  },
+  "expected": {
+    "forbidden_fields": [
+      "content", "thinking", "messages", "toolRounds", "error",
+      "_sourcePath", "_api_keys", "_agenticContextArchiveBlob",
+      "_agenticSourceSnippet"
+    ]
+  }
+}

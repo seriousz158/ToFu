@@ -330,9 +330,9 @@
           "status": "REJECTED",
           "code": "STATE_DEGRADED"
         },
-        "rehydrate_still_stubbed": {
+        "rehydrate_rejects": {
           "status": "REJECTED",
-          "code": "NOT_AVAILABLE_CP001C"
+          "code": "STATE_DEGRADED"
         }
       },
       "expect": {

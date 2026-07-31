@@ -11,7 +11,7 @@ real database, the network, or any Provider:
   deterministic max-canonical-size selection with earliest-turn ties, the
   prompt/live ↔ conversation/raw two-form mapping, fail-closed malformed
   segments (half pair / orphan result / duplicate ids / unfinished turn),
-  the fail-closed context_rehydrate stub and off-mode inertness.
+  off-mode inertness.
 
 - ``fixtures/cas-rewrite-v1.json`` — the apply path: archive-before-CAS
   ordering, the atomic single-UPDATE raw rewrite + APPLIED marker, rev-CAS
@@ -463,33 +463,8 @@ def test_checkpoint_contract_scope_and_idempotency(monkeypatch):
     with patches[0], patches[1], patches[2]:
         for case in fx['cases']:
             _run_contract_case(fx, case, monkeypatch)
-        _run_rehydrate_stub(fx, monkeypatch)
         _assert_handlers_registered()
     assert all(count == 0 for count in network_calls.values()), network_calls
-
-
-def _run_rehydrate_stub(fx: dict, monkeypatch) -> None:
-    """context_rehydrate is a fail-closed CP-001C stub: no archive reads."""
-    from lib.tasks_pkg.agent_context import checkpoint as cp
-
-    stub = fx['rehydrate_stub']
-    store = _FakeRawStore([], 1)
-    archive = _ArchiveSpy([])
-    saves, invalidations, notifies = _patch_seams(monkeypatch, store, archive)
-    task = {
-        'id': 'task_cp1b_rehydrate', 'convId': 'conv_cp1b_rehydrate',
-        'status': 'running', 'aborted': False,
-        'config': {'agenticContextMode': 'on'}, 'messages': [],
-        '_agenticContextState': 'ACTIVE',
-    }
-    result = json.loads(cp.rehydrate_tool_result(
-        task=task, tool_call_id=stub['tool_call_id'],
-        fn_args=copy.deepcopy(stub['args']), round_num=0))
-    assert result['status'] == stub['expect']['status']
-    assert result['code'] == stub['expect']['code']
-    assert store.load_calls <= stub['expect']['store_loads_max']
-    assert len(archive.calls) == stub['expect']['archive_calls']
-    assert saves == [] and invalidations == []
 
 
 def _assert_handlers_registered() -> None:
@@ -634,7 +609,7 @@ def _run_cas_case(fx: dict, case: dict, monkeypatch) -> None:
                            if isinstance(m, dict)), case['name']
         if expect.get('orphan_archive'):
             # The archive row exists but no APPLIED marker links to it, and
-            # the fail-closed rehydrate stub can never resurrect it.
+            # no APPLIED marker links to it, so rehydrate cannot resurrect it.
             assert len(archive.calls) == 1, case['name']
             assert not store.writes, case['name']
 
@@ -705,6 +680,16 @@ def _assert_happy_apply(fx, case, task, store, archive, saves, invalidations,
     # The receipt keeps the agent's structured checkpoint visible in context.
     assert fx['args']['checkpoint']['goal'] in marker['content'], name
     assert candidate_id in marker['content'], name
+    # CP-001C: context_rehydrate is ALREADY model-visible under ACTIVE state,
+    # so the receipt must carry current, checkpoint-specific invocation
+    # guidance — and must NOT defer it to a later checkpoint (which would
+    # mislead the agent into skipping the only supported recovery path).
+    rehydrate_line = (
+        'If archived details are needed, call context_rehydrate with '
+        f'checkpoint_id={candidate_id}.')
+    assert rehydrate_line in marker['content'], name
+    assert 'becomes available in a later checkpoint' not in marker['content'], \
+        name
 
     # Prompt-side splice happened only after CAS success: the segment
     # collapsed into ONE assistant marker message; prefix and tail untouched.
@@ -736,7 +721,7 @@ def _assert_happy_apply(fx, case, task, store, archive, saves, invalidations,
 
 
 def _assert_degraded_terminal(fx, task, cp, post) -> None:
-    """DEGRADED is terminal: no re-activation, handler rejects, stub stays."""
+    """DEGRADED is terminal: no re-activation and both tools reject."""
     from lib.tasks_pkg.agent_context.activation import (
         maybe_activate_context_tools)
 
@@ -754,13 +739,13 @@ def _assert_degraded_terminal(fx, task, cp, post) -> None:
             fn_args=copy.deepcopy(fx['args']), round_num=9))
         assert parsed['status'] == post['handler_rejects']['status']
         assert parsed['code'] == post['handler_rejects']['code']
-    if post.get('rehydrate_still_stubbed'):
+    if post.get('rehydrate_rejects'):
         parsed = json.loads(cp.rehydrate_tool_result(
             task=task, tool_call_id='call_rh_after_degraded',
             fn_args={'checkpoint_id': 'cp1_any', 'max_tokens': 10,
                      'reason': 'r'}, round_num=9))
-        assert parsed['status'] == post['rehydrate_still_stubbed']['status']
-        assert parsed['code'] == post['rehydrate_still_stubbed']['code']
+        assert parsed['status'] == post['rehydrate_rejects']['status']
+        assert parsed['code'] == post['rehydrate_rejects']['code']
 
 
 def _assert_apply_hook_wiring() -> None:

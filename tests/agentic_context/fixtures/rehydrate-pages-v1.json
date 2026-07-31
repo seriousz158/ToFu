@@ -1,0 +1,114 @@
+{
+  "fixture_version": "rehydrate-pages-v1",
+  "description": "TASK-001 CP-001C rehydrate receipt, paging, cursor, scope, archive, and budget contract.",
+  "conv_id": "conv_cp1c_rehydrate",
+  "source_task_id": "task_cp1c_source",
+  "later_task_id": "task_cp1c_later",
+  "checkpoint_id": "cp1_rehydrate_fixture",
+  "archive_id": 4242,
+  "reason": "recover retained detail",
+  "archive_messages": [
+    {"role": "assistant", "content": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+    {"role": "assistant", "content": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"},
+    {"role": "assistant", "content": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"}
+  ],
+  "wire_budget_cases": [
+    {
+      "name": "raw_tool_rounds_priced_on_wire",
+      "kind": "first_item_exceeds",
+      "max_tokens": 400,
+      "archive_messages": [
+        {
+          "role": "assistant",
+          "content": "",
+          "toolRounds": [
+            {
+              "toolName": "run_command",
+              "toolArgs": "{\"command\": \"find . -maxdepth 2 -type f -name '*.py' | sort\"}",
+              "toolContent": "line 01: scanned module alpha status ok, 128 files, no errors detected\nline 02: scanned module bravo status ok, 96 files, no errors detected\nline 03: scanned module charlie status ok, 87 files, no errors detected\nline 04: scanned module delta status ok, 105 files, no errors detected\nline 05: scanned module echo status ok, 64 files, no errors detected\nline 06: scanned module foxtrot status ok, 143 files, no errors detected\nline 07: scanned module golf status ok, 72 files, no errors detected\nline 08: scanned module hotel status ok, 88 files, no errors detected\nline 09: scanned module india status ok, 119 files, no errors detected\nline 10: scanned module juliet status ok, 93 files, no errors detected\nline 11: scanned module kilo status ok, 101 files, no errors detected\nline 12: scanned module lima status ok, 76 files, no errors detected\nline 13: scanned module mike status ok, 134 files, no errors detected\nline 14: scanned module november status ok, 69 files, no errors detected\nline 15: scanned module oscar status ok, 112 files, no errors detected\nline 16: scanned module papa status ok, 85 files, no errors detected\nline 17: scanned module quebec status ok, 97 files, no errors detected\nline 18: scanned module romeo status ok, 124 files, no errors detected\nline 19: scanned module sierra status ok, 81 files, no errors detected\nline 20: scanned module tango status ok, 108 files, no errors detected\nline 21: scanned module uniform status ok, 91 files, no errors detected\nline 22: scanned module victor status ok, 116 files, no errors detected\nline 23: scanned module whiskey status ok, 78 files, no errors detected\nline 24: scanned module xray status ok, 103 files, no errors detected\nline 25: scanned module yankee status ok, 89 files, no errors detected\nline 26: scanned module zulu status ok, 127 files, no errors detected"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "arbitrary_nested_raw_fields_priced_on_wire",
+      "kind": "first_item_exceeds",
+      "max_tokens": 400,
+      "archive_messages": [
+        {
+          "role": "assistant",
+          "content": "",
+          "toolRounds": [
+            {
+              "toolName": "read_files",
+              "toolArgs": "{\"paths\": [\"a.py\"]}",
+              "toolContent": "ok"
+            }
+          ],
+          "provider_trace": {
+            "request": {
+              "body": "chunk 01: the provider request payload repeats the full prompt verbatim for audit\nchunk 02: the provider request payload repeats the full prompt verbatim for audit\nchunk 03: the provider request payload repeats the full prompt verbatim for audit\nchunk 04: the provider request payload repeats the full prompt verbatim for audit\nchunk 05: the provider request payload repeats the full prompt verbatim for audit\nchunk 06: the provider request payload repeats the full prompt verbatim for audit\nchunk 07: the provider request payload repeats the full prompt verbatim for audit\nchunk 08: the provider request payload repeats the full prompt verbatim for audit\nchunk 09: the provider request payload repeats the full prompt verbatim for audit\nchunk 10: the provider request payload repeats the full prompt verbatim for audit"
+            },
+            "response": {
+              "chunks": [
+                "chunk 11: the provider response payload repeats the full completion verbatim for audit",
+                "chunk 12: the provider response payload repeats the full completion verbatim for audit",
+                "chunk 13: the provider response payload repeats the full completion verbatim for audit",
+                "chunk 14: the provider response payload repeats the full completion verbatim for audit",
+                "chunk 15: the provider response payload repeats the full completion verbatim for audit",
+                "chunk 16: the provider response payload repeats the full completion verbatim for audit",
+                "chunk 17: the provider response payload repeats the full completion verbatim for audit",
+                "chunk 18: the provider response payload repeats the full completion verbatim for audit",
+                "chunk 19: the provider response payload repeats the full completion verbatim for audit",
+                "chunk 20: the provider response payload repeats the full completion verbatim for audit"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mixed_small_page_then_oversized_item",
+      "kind": "mixed_pages",
+      "max_tokens": 600,
+      "archive_messages": [
+        {"role": "assistant", "content": "Short status update."},
+        {
+          "role": "assistant",
+          "content": "",
+          "toolRounds": [
+            {
+              "toolName": "run_command",
+              "toolArgs": "{\"command\": \"du -sh ./*\"}",
+              "toolContent": "line 01: usage report for module alpha 128M, 96 files scanned, steady\nline 02: usage report for module bravo 96M, 87 files scanned, steady\nline 03: usage report for module charlie 87M, 105 files scanned, steady\nline 04: usage report for module delta 105M, 64 files scanned, steady\nline 05: usage report for module echo 64M, 143 files scanned, steady\nline 06: usage report for module foxtrot 143M, 72 files scanned, steady\nline 07: usage report for module golf 72M, 88 files scanned, steady\nline 08: usage report for module hotel 88M, 119 files scanned, steady\nline 09: usage report for module india 119M, 93 files scanned, steady\nline 10: usage report for module juliet 93M, 101 files scanned, steady\nline 11: usage report for module kilo 101M, 76 files scanned, steady\nline 12: usage report for module lima 76M, 134 files scanned, steady\nline 13: usage report for module mike 134M, 69 files scanned, steady\nline 14: usage report for module november 69M, 112 files scanned, steady\nline 15: usage report for module oscar 112M, 85 files scanned, steady\nline 16: usage report for module papa 85M, 97 files scanned, steady\nline 17: usage report for module quebec 97M, 124 files scanned, steady\nline 18: usage report for module romeo 124M, 81 files scanned, steady\nline 19: usage report for module sierra 81M, 108 files scanned, steady\nline 20: usage report for module tango 108M, 91 files scanned, steady"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "invalid_max_tokens": [false, 0, 8001, "10"],
+  "negative_cases": [
+    {"name": "no_applied_marker", "kind": "no_marker", "code": "CHECKPOINT_NOT_APPLIED", "degraded": false},
+    {"name": "orphan_archive", "kind": "orphan", "code": "CHECKPOINT_NOT_APPLIED", "degraded": false},
+    {"name": "marker_version_mismatch", "kind": "marker_version", "code": "REHYDRATE_INVARIANT", "degraded": true},
+    {"name": "marker_on_non_assistant", "kind": "marker_role", "code": "REHYDRATE_INVARIANT", "degraded": true},
+    {"name": "scope_mismatch", "kind": "scope", "code": "REHYDRATE_INVARIANT", "degraded": true},
+    {"name": "archive_hash_mismatch", "kind": "hash", "code": "REHYDRATE_INVARIANT", "degraded": true},
+    {"name": "retention_deleted", "kind": "retention", "code": "ARCHIVE_UNAVAILABLE", "degraded": true},
+    {"name": "other_conversation", "kind": "other_conversation", "code": "ARCHIVE_UNAVAILABLE", "degraded": true}
+  ],
+  "cursor_cases": [
+    "same_call_replay",
+    "expired",
+    "duplicate_consumption",
+    "tampered",
+    "cross_task",
+    "checkpoint_mismatch",
+    "offset_mismatch",
+    "marker_precedes_cursor",
+    "lock_failure_fail_closed",
+    "parallel_checkpoints"
+  ]
+}

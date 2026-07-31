@@ -534,6 +534,51 @@ def _salvage_undelivered_steer(task: dict[str, Any]) -> int:
     return salvaged
 
 
+def _stamp_done_event_costs(done_evt, task) -> None:
+    """Stamp done-event costs with the ACTUAL dispatch identity.
+
+    FINDING-CP001D-06: the cost is computed EXACTLY ONCE per path. On the
+    conversation path the durable ``_sync`` layer (committed message) is
+    the only cost authority — stamping here would compute a SECOND value
+    after the exchange rate / pricing may have changed — so this function
+    returns without pricing. Only the no-conversation paths (endpoint-mode
+    multi-turn tasks and inline-message tasks, which skip the regular
+    conversation sync) price here, once; identity precedence is
+    ``usage._dispatch`` -> round identity -> task identity. Existing costs
+    are never overwritten.
+    """
+    if not (task.get('endpoint_mode') and task.get('_endpoint_turns')) \
+            and not task.get('_inline_messages'):
+        # Conversation path: the committed message (already reflowed onto
+        # the task ledger by the pre-emit sync) is the only cost authority.
+        # The done event reuses the message-level cost BY REFERENCE — never
+        # a second pricing; per-round costs are shared objects already.
+        if not done_evt.get('cost') and isinstance(task.get('cost'), dict):
+            done_evt['cost'] = task['cost']
+        return
+    from lib.cost import compute_cost as _compute_cost
+    from lib.tasks_pkg.agent_context.langfuse_adapter import _round_identity
+    _evt_model = done_evt.get('model') or task.get('model') or ''
+    if done_evt.get('usage') and not done_evt.get('cost'):
+        _msg_cost = _compute_cost(
+            done_evt['usage'],
+            model_id=_evt_model,
+            provider_id=task.get('provider_id') or None,
+        )
+        if _msg_cost:
+            done_evt['cost'] = _msg_cost
+    for _rd in done_evt.get('apiRounds') or []:
+        if not isinstance(_rd, dict) or _rd.get('cost'):
+            continue
+        _ru = _rd.get('usage') or {}
+        if not _ru:
+            continue
+        _model, _provider = _round_identity(_rd, task)
+        _rc = _compute_cost(_ru, model_id=_model or '', provider_id=_provider)
+        if _rc:
+            _rd['cost'] = _rc
+
+
 def _finalize_and_emit_done(task: dict[str, Any], *, model: str, preset: str, thinking_depth: str | None, cfg: dict[str, Any],
                             last_finish_reason, last_usage, accumulated_usage, api_rounds,
                             tool_call_happened, messages, original_messages,
@@ -1109,30 +1154,7 @@ def _finalize_and_emit_done(task: dict[str, Any], *, model: str, preset: str, th
     # per-render `/api/v1/messages/cost` round-trips on the LIVE path —
     # the persisted-cost write covers reload paths.
     try:
-        from lib.cost import compute_cost as _compute_cost
-        if done_evt.get('usage'):
-            _msg_cost = _compute_cost(
-                done_evt['usage'],
-                model_id=done_evt.get('model') or task.get('model') or '',
-                provider_id=task.get('provider_id') or None,
-            )
-            if _msg_cost:
-                done_evt['cost'] = _msg_cost
-        for _rd in done_evt.get('apiRounds') or []:
-            if not isinstance(_rd, dict) or _rd.get('cost'):
-                continue
-            _ru = _rd.get('usage') or {}
-            if not _ru:
-                continue
-            _rc = _compute_cost(
-                _ru,
-                model_id=_rd.get('model') or done_evt.get('model') or '',
-                provider_id=(_rd.get('provider_id')
-                              or _rd.get('providerId')
-                              or task.get('provider_id') or None),
-            )
-            if _rc:
-                _rd['cost'] = _rc
+        _stamp_done_event_costs(done_evt, task)
     except Exception as _ce:
         logger.warning('[Cost] done-event stamp failed (non-fatal): %s', _ce)
 

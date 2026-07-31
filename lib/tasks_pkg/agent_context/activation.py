@@ -34,7 +34,9 @@ CP-001B adds the terminal ``DEGRADED`` state: an archive failure, a
 snapshot/scope mismatch, a single-writer loss at apply, two CAS misses or
 an unclassified apply error degrade the feature for the rest of the task.
 ``DEGRADED`` is NEVER left again — the activation short-circuit below
-guarantees no re-activation and no tool-list mutation.
+guarantees no re-activation. Caller-owned tool objects are never
+modified, but the two Context schemas are stripped from the assembled
+tool list on terminal degradation.
 """
 
 from __future__ import annotations
@@ -69,6 +71,7 @@ DEGRADED_SCOPE_MISMATCH = 'SCOPE_MISMATCH'
 DEGRADED_SINGLE_WRITER_LOST = 'SINGLE_WRITER_LOST'
 DEGRADED_CAS_EXHAUSTED = 'CAS_EXHAUSTED'
 DEGRADED_APPLY_ERROR = 'APPLY_ERROR'
+DEGRADED_REHYDRATE_INVARIANT = 'REHYDRATE_INVARIANT'
 
 # Frozen reason codes.
 REASON_MODE_OFF = 'MODE_OFF'
@@ -99,6 +102,32 @@ def _set_state(task: dict, state: str, reason: str, estimated) -> None:
     task['_agenticContextEstimatedInputTokens'] = estimated
 
 
+def _context_tool_name(tool) -> str:
+    if not isinstance(tool, dict):
+        return ''
+    function = tool.get('function') or {}
+    return function.get('name') if isinstance(function, dict) else ''
+
+
+def _without_context_tools(tool_list):
+    """Return the original list when no Context schema is present.
+
+    A removal creates only a new outer list.  The caller-owned tool objects
+    themselves remain untouched and retain their order and identity.
+    """
+    source = tool_list or []
+    filtered = [tool for tool in source
+                if _context_tool_name(tool) not in RESERVED_TOOL_NAMES]
+    return tool_list if len(filtered) == len(source) else filtered
+
+
+def _degraded_tool_triple(task: dict, tool_list, max_tool_rounds: int):
+    """Synchronize terminal Context-tool removal with the current assembly."""
+    stripped = _without_context_tools(tool_list)
+    task['_tool_schema'] = stripped
+    return stripped, bool(stripped), max_tool_rounds
+
+
 def mark_degraded(task: dict, reason: str) -> None:
     """Enter the terminal DEGRADED state (CP-001B).
 
@@ -109,6 +138,8 @@ def mark_degraded(task: dict, reason: str) -> None:
     task['_agenticContextState'] = STATE_DEGRADED
     task['_agenticContextDegradedReason'] = reason
     task['_agenticContextCandidate'] = None
+    if '_tool_schema' in task:
+        task['_tool_schema'] = _without_context_tools(task['_tool_schema'])
     logger.warning('[AgenticContext] task=%s DEGRADED (%s) — checkpoint '
                    'feature disabled for the rest of this task',
                    (task.get('id') or '')[:8], reason)
@@ -235,25 +266,30 @@ def maybe_activate_context_tools(*, task: dict, cfg, tool_list,
     or any caller-supplied tool object.
     """
     if task.get('_agenticContextState') == STATE_DEGRADED:
-        # Terminal (CP-001B): the feature failed closed at apply time.
-        # Never re-activate, never touch the caller's triple.
-        return tool_list, has_real_tools, max_tool_rounds
+        # Terminal: Context tools are removed from both the return value and
+        # the task schema, while caller tools (and L2/L3 paths) stay intact.
+        return _degraded_tool_triple(task, tool_list, max_tool_rounds)
 
     if task.get('_agenticContextState') == STATE_ACTIVE:
-        # Idempotent — but a whole-turn retry may have rebuilt the base tool
-        # list (and task['_tool_schema']) without the Context tools while the
-        # task-local state stayed ACTIVE. Reconcile instead of trusting the
-        # stale flag: reattach any missing Context tools in frozen order.
-        # Fail closed exactly like initial activation: never raise, never
-        # leave a task ACTIVE while its Context tools are missing.
+        # Every safe assembly boundary must re-prove the single-writer state;
+        # activation evidence becomes stale once a later round is assembled.
         try:
+            blocking = _check_single_writer(task, cfg)
+            if blocking is not None or _has_unclosed_tool_pair(messages):
+                mark_degraded(task, DEGRADED_SINGLE_WRITER_LOST)
+                return _degraded_tool_triple(task, tool_list, max_tool_rounds)
+
+            # A whole-turn retry may have rebuilt the base tool list (and
+            # task['_tool_schema']) without the Context tools while the task
+            # remains ACTIVE. Reattach only after the fresh proof succeeds.
             new_tool_list, new_max_tool_rounds = _reattach_context_tools(
                 task, tool_list, max_tool_rounds)
             return new_tool_list, True, new_max_tool_rounds
         except Exception as e:
-            logger.warning('[AgenticContext] re-attach failed closed: %s', e, exc_info=True)
-            _set_state(task, STATE_INACTIVE, REASON_SAFETY_CHECK_ERROR, None)
-            return tool_list, has_real_tools, max_tool_rounds
+            logger.warning('[AgenticContext] active assembly failed closed: %s',
+                           e, exc_info=True)
+            mark_degraded(task, DEGRADED_APPLY_ERROR)
+            return _degraded_tool_triple(task, tool_list, max_tool_rounds)
 
     mode = resolve_mode(cfg)
     if mode == MODE_OFF:
@@ -320,6 +356,7 @@ __all__ = [
     'DEGRADED_APPLY_ERROR',
     'DEGRADED_ARCHIVE_FAILED',
     'DEGRADED_CAS_EXHAUSTED',
+    'DEGRADED_REHYDRATE_INVARIANT',
     'DEGRADED_SCOPE_MISMATCH',
     'DEGRADED_SINGLE_WRITER_LOST',
     'mark_degraded',

@@ -362,6 +362,16 @@ _IMAGE_TOKENS_DEFAULT = _IMAGE_TOKENS_HIGH  # conservative default
 # micro_compact (Layer 1) will compress them later when they become cold.
 _BUDGET_EXEMPT_TOOLS = frozenset({
     'read_files',
+    # TASK-001 CP-001C closure gate (FINDING-CP001C-01, Codex-frozen
+    # sign-off): a rehydrate page IS the receipt/cursor contract — swapping
+    # it for a '[Persisted to:' disk preview would silently destroy the
+    # messages/next_cursor JSON the model must receive (CP-001C STOP
+    # clause: no silent truncation). The result is already self-bounded:
+    # the handler prices the complete tool message
+    # (<= MAX_REHYDRATE_TOKENS = 8,000 tokens) and accepts at most ONE
+    # page per round, so this exemption adds at most one bounded page to
+    # any round's aggregate.
+    'context_rehydrate',
 })
 
 TOOL_RESULT_MAX_CHARS: dict[str, int] = {

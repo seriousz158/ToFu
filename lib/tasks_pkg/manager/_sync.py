@@ -379,6 +379,56 @@ def _reconcile_orphan_placeholder_on_settle(task):
                        conv_id[:8], e, exc_info=True)
 
 
+def _stamp_round_costs(rounds, task) -> None:
+    """Stamp each round's cost with the ACTUAL dispatch identity.
+
+    FINDING-CP001D-05: the durable layer is the ONLY cost authority. The
+    identity precedence is frozen as ``usage._dispatch`` -> round identity
+    -> task identity (``langfuse_adapter._round_identity``), so a
+    retry/fallback round is priced with the model/provider that actually
+    served it and the Langfuse adapter later exports this SAME snapshot
+    unchanged. Rounds that already carry a cost (e.g. stamped by the
+    finalizer) are never overwritten.
+    """
+    from lib.cost import compute_cost as _compute_cost
+    from lib.tasks_pkg.agent_context.langfuse_adapter import _round_identity
+    for _rd in rounds:
+        if not isinstance(_rd, dict) or _rd.get('cost'):
+            continue
+        _ru = _rd.get('usage') or {}
+        if not _ru:
+            continue
+        _model, _provider = _round_identity(_rd, task)
+        _rc = _compute_cost(_ru, model_id=_model or '', provider_id=_provider)
+        if _rc:
+            _rd['cost'] = _rc
+
+
+def _reflow_committed_costs(task, committed_msg) -> None:
+    """Reflow the committed message's cost snapshot onto the task ledger.
+
+    FINDING-CP001D-06: ``build_result_meta`` copies apiRounds, so the
+    committed message and ``task.apiRounds`` hold DIFFERENT round objects.
+    The committed message is the ONLY cost authority on the conversation
+    path — after a successful CAS commit its per-round costs (and the
+    message-level cost) are copied back onto the task ledger so the
+    done-event (which shares the task's round objects), ``task_results``
+    and the Langfuse adapter all reuse that SAME snapshot and
+    ``compute_cost`` is never called again on this path.
+    """
+    committed_rounds = committed_msg.get('apiRounds') or []
+    task_rounds = task.get('apiRounds') or []
+    for _crd, _trd in zip(committed_rounds, task_rounds):
+        if not isinstance(_crd, dict) or not isinstance(_trd, dict):
+            continue
+        _cost = _crd.get('cost')
+        if isinstance(_cost, dict) and _cost:
+            _trd['cost'] = _cost
+    _msg_cost = committed_msg.get('cost')
+    if isinstance(_msg_cost, dict) and _msg_cost:
+        task['cost'] = _msg_cost
+
+
 def _sync_result_to_conversation(task, meta):
     """Write the completed task result into the conversation's messages in the DB.
 
@@ -787,22 +837,7 @@ def _sync_result_to_conversation(task, meta):
                 if _c:
                     last_msg['cost'] = _c
             _rounds = last_msg.get('apiRounds') or []
-            for _rd in _rounds:
-                if not isinstance(_rd, dict):
-                    continue
-                if _rd.get('cost'):
-                    continue
-                _ru = _rd.get('usage') or {}
-                if not _ru:
-                    continue
-                _rc = _compute_cost(
-                    _ru,
-                    model_id=_rd.get('model') or _msg_model,
-                    provider_id=(_rd.get('provider_id')
-                                  or _rd.get('providerId')
-                                  or _msg_provider))
-                if _rc:
-                    _rd['cost'] = _rc
+            _stamp_round_costs(_rounds, task)
         except Exception as _ce:
             logger.warning('%s conv=%s Cost stamp failed (non-fatal): %s',
                            pfx, conv_id[:8] if conv_id else '?', _ce)
@@ -995,6 +1030,10 @@ def _sync_result_to_conversation(task, meta):
             # committedMessage rides the event → the client keeps its transient
             # buffer (the offline fallback, still guarded by keep-longer).
             task['_committedMsg'] = dict(last_msg)
+            # FINDING-CP001D-06: reflow the committed cost snapshot onto
+            # the task ledger so done-event, task_results and the Langfuse
+            # adapter reuse the SAME snapshot — no second pricing ever.
+            _reflow_committed_costs(task, last_msg)
         if not _cas_succeeded:
             logger.info('%s conv=%s Optimistic lock missed — row was updated concurrently '
                        '(expected_updated_at=%s). '

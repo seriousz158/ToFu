@@ -1,0 +1,495 @@
+{
+  "fixture_version": "usage-mapping-v1",
+  "description": "TASK-001 CP-001D apiRound -> generation and ToFu cost mapping contract. Covers plain, tool, retry, reactive, fallback, OpenAI cache-subset, Anthropic cache-creation/read and reasoning rounds, plus a separate compaction span. Rounds 7/8/9 add usage._dispatch (the real served slot) proving the ACTUAL model/provider wins over the requested alias and the task-level provider; their round.cost snapshots are priced with the ACTUAL identity exactly as the durable layer (_sync/_finalize) stamps them before persistence — the adapter exports that same snapshot unchanged. Round 10 has no snapshot (fail-closed: cost omitted). Rounds without _dispatch keep the round->task fallback and their snapshot. Cost values are frozen outputs of lib.cost.compute_cost on the exact usage dicts below; canonical strings are RFC 8785 canonical JSON of the cost snapshot.",
+  "task": {
+    "id": "task_cp1d_usage_map",
+    "convId": "conv_cp1d_usage_map",
+    "status": "done",
+    "finishReason": "finished",
+    "model": "gpt-4o",
+    "provider_id": "openai",
+    "config": {
+      "agenticContextMode": "auto"
+    },
+    "usage": {
+      "prompt_tokens": 13400,
+      "completion_tokens": 1730,
+      "total_tokens": 15130,
+      "cache_read_tokens": 10500,
+      "cache_write_tokens": 200,
+      "reasoning_tokens": 190
+    },
+    "cost": {
+      "costCny": 0.2875,
+      "costUsd": 0.0397
+    },
+    "compactionUsage": {
+      "prompt_tokens": 1200,
+      "completion_tokens": 150,
+      "total_tokens": 1350,
+      "cache_read_tokens": 900,
+      "cache_write_tokens": 0,
+      "n_calls": 2
+    },
+    "apiRounds": [
+      {
+        "round": 1,
+        "model": "gpt-4o",
+        "tag": "R1",
+        "usage": {
+          "prompt_tokens": 2100,
+          "completion_tokens": 300,
+          "total_tokens": 2400,
+          "cache_read_tokens": 1500,
+          "cache_write_tokens": 0,
+          "reasoning_tokens": 0
+        },
+        "cost": {
+          "costUsd": 0.0064,
+          "costCny": 0.0462,
+          "inputTokens": 600,
+          "outputTokens": 300,
+          "totalInputTokens": 2100,
+          "cacheWriteTokens": 0,
+          "cacheReadTokens": 1500,
+          "thinkingTokens": 0,
+          "inputCostCny": 0.01086,
+          "outputCostCny": 0.02172,
+          "cacheWriteCostCny": 0.0,
+          "cacheReadCostCny": 0.013575,
+          "inputCostUsd": 0.0015,
+          "outputCostUsd": 0.003,
+          "cacheWriteCostUsd": 0.0,
+          "cacheReadCostUsd": 0.001875,
+          "cacheSavingsCny": 0.013575,
+          "cacheSavingsUsd": 0.001875
+        }
+      },
+      {
+        "round": 2,
+        "model": "gpt-4o",
+        "tag": "R2-RETRY",
+        "usage": {
+          "prompt_tokens": 3100,
+          "completion_tokens": 420,
+          "total_tokens": 3520,
+          "cache_read_tokens": 2200,
+          "reasoning_tokens": 90
+        },
+        "cost": {
+          "costUsd": 0.0092,
+          "costCny": 0.0666,
+          "inputTokens": 900,
+          "outputTokens": 420,
+          "totalInputTokens": 3100,
+          "cacheWriteTokens": 0,
+          "cacheReadTokens": 2200,
+          "thinkingTokens": 90,
+          "inputCostCny": 0.01629,
+          "outputCostCny": 0.030408,
+          "cacheWriteCostCny": 0.0,
+          "cacheReadCostCny": 0.01991,
+          "inputCostUsd": 0.00225,
+          "outputCostUsd": 0.0042,
+          "cacheWriteCostUsd": 0.0,
+          "cacheReadCostUsd": 0.00275,
+          "cacheSavingsCny": 0.01991,
+          "cacheSavingsUsd": 0.00275
+        }
+      },
+      {
+        "round": 3,
+        "model": "gpt-4o",
+        "tag": "R3",
+        "usage": {
+          "prompt_tokens": 1800,
+          "completion_tokens": 600,
+          "total_tokens": 2400,
+          "cache_read_tokens": 1500
+        },
+        "cost": {
+          "costUsd": 0.0086,
+          "costCny": 0.0624,
+          "inputTokens": 300,
+          "outputTokens": 600,
+          "totalInputTokens": 1800,
+          "cacheWriteTokens": 0,
+          "cacheReadTokens": 1500,
+          "thinkingTokens": 0,
+          "inputCostCny": 0.00543,
+          "outputCostCny": 0.04344,
+          "cacheWriteCostCny": 0.0,
+          "cacheReadCostCny": 0.013575,
+          "inputCostUsd": 0.00075,
+          "outputCostUsd": 0.006,
+          "cacheWriteCostUsd": 0.0,
+          "cacheReadCostUsd": 0.001875,
+          "cacheSavingsCny": 0.013575,
+          "cacheSavingsUsd": 0.001875
+        }
+      },
+      {
+        "round": 4,
+        "model": "gpt-4o",
+        "tag": "R4-REACTIVE",
+        "usage": {
+          "prompt_tokens": 4100,
+          "completion_tokens": 90,
+          "total_tokens": 4190,
+          "cache_read_tokens": 3300,
+          "cache_write_tokens": 200,
+          "reasoning_tokens": 40
+        },
+        "cost": {
+          "costUsd": 0.007,
+          "costCny": 0.0509,
+          "inputTokens": 600,
+          "outputTokens": 90,
+          "totalInputTokens": 4100,
+          "cacheWriteTokens": 200,
+          "cacheReadTokens": 3300,
+          "thinkingTokens": 40,
+          "inputCostCny": 0.01086,
+          "outputCostCny": 0.006516,
+          "cacheWriteCostCny": 0.00362,
+          "cacheReadCostCny": 0.029865,
+          "inputCostUsd": 0.0015,
+          "outputCostUsd": 0.0009,
+          "cacheWriteCostUsd": 0.0005,
+          "cacheReadCostUsd": 0.004125,
+          "cacheSavingsCny": 0.029865,
+          "cacheSavingsUsd": 0.004125
+        }
+      },
+      {
+        "round": "fallback",
+        "model": "gpt-4o-mini",
+        "tag": "FALLBACK",
+        "usage": {
+          "prompt_tokens": 1500,
+          "completion_tokens": 120,
+          "total_tokens": 1620
+        },
+        "cost": {
+          "costUsd": 0.0003,
+          "costCny": 0.0022,
+          "inputTokens": 1500,
+          "outputTokens": 120,
+          "totalInputTokens": 1500,
+          "cacheWriteTokens": 0,
+          "cacheReadTokens": 0,
+          "thinkingTokens": 0,
+          "inputCostCny": 0.001629,
+          "outputCostCny": 0.000521,
+          "cacheWriteCostCny": 0.0,
+          "cacheReadCostCny": 0.0,
+          "inputCostUsd": 0.000225,
+          "outputCostUsd": 7.2e-05,
+          "cacheWriteCostUsd": 0.0,
+          "cacheReadCostUsd": 0.0,
+          "cacheSavingsCny": 0.0,
+          "cacheSavingsUsd": 0.0
+        }
+      },
+      {
+        "round": 6,
+        "model": "claude-sonnet-4-5",
+        "provider_id": "anthropic",
+        "tag": "R6-FALLBACK",
+        "usage": {
+          "input_tokens": 800,
+          "output_tokens": 200,
+          "cache_creation_input_tokens": 500,
+          "cache_read_input_tokens": 3000,
+          "thinking_tokens": 60
+        },
+        "cost": {
+          "costUsd": 0.0082,
+          "costCny": 0.0592,
+          "inputTokens": 800,
+          "outputTokens": 200,
+          "totalInputTokens": 4300,
+          "cacheWriteTokens": 500,
+          "cacheReadTokens": 3000,
+          "thinkingTokens": 60,
+          "inputCostCny": 0.017376,
+          "outputCostCny": 0.02172,
+          "cacheWriteCostCny": 0.013575,
+          "cacheReadCostCny": 0.006516,
+          "inputCostUsd": 0.0024,
+          "outputCostUsd": 0.003,
+          "cacheWriteCostUsd": 0.001875,
+          "cacheReadCostUsd": 0.0009,
+          "cacheSavingsCny": 0.055929,
+          "cacheSavingsUsd": 0.007725
+        }
+      },
+      {
+        "round": 7,
+        "model": "gpt-4o",
+        "tag": "R7-DISPATCH",
+        "usage": {
+          "prompt_tokens": 500,
+          "completion_tokens": 60,
+          "total_tokens": 560,
+          "_dispatch": {
+            "model": "gpt-4o-mini",
+            "provider_id": "openai"
+          }
+        },
+        "cost": {
+          "costUsd": 0.0001,
+          "costCny": 0.0008,
+          "inputTokens": 500,
+          "outputTokens": 60,
+          "totalInputTokens": 500,
+          "cacheWriteTokens": 0,
+          "cacheReadTokens": 0,
+          "thinkingTokens": 0,
+          "inputCostCny": 0.000543,
+          "outputCostCny": 0.000261,
+          "cacheWriteCostCny": 0.0,
+          "cacheReadCostCny": 0.0,
+          "inputCostUsd": 7.5e-05,
+          "outputCostUsd": 3.6e-05,
+          "cacheWriteCostUsd": 0.0,
+          "cacheReadCostUsd": 0.0,
+          "cacheSavingsCny": 0.0,
+          "cacheSavingsUsd": 0.0
+        }
+      },
+      {
+        "round": 8,
+        "model": "gpt-4o",
+        "tag": "R8-DISPATCH-PROVIDER",
+        "usage": {
+          "input_tokens": 700,
+          "output_tokens": 90,
+          "cache_creation_input_tokens": 300,
+          "cache_read_input_tokens": 1200,
+          "thinking_tokens": 10,
+          "_dispatch": {
+            "model": "claude-sonnet-4-5",
+            "provider_id": "anthropic"
+          }
+        },
+        "cost": {
+          "costUsd": 0.0049,
+          "costCny": 0.0357,
+          "inputTokens": 700,
+          "outputTokens": 90,
+          "totalInputTokens": 2200,
+          "cacheWriteTokens": 300,
+          "cacheReadTokens": 1200,
+          "thinkingTokens": 10,
+          "inputCostCny": 0.015204,
+          "outputCostCny": 0.009774,
+          "cacheWriteCostCny": 0.008145,
+          "cacheReadCostCny": 0.002606,
+          "inputCostUsd": 0.0021,
+          "outputCostUsd": 0.00135,
+          "cacheWriteCostUsd": 0.001125,
+          "cacheReadCostUsd": 0.00036,
+          "cacheSavingsCny": 0.021829,
+          "cacheSavingsUsd": 0.003015
+        }
+      },
+      {
+        "round": 9,
+        "tag": "R9-DISPATCH-TASKFALLBACK",
+        "usage": {
+          "prompt_tokens": 400,
+          "completion_tokens": 30,
+          "total_tokens": 430,
+          "_dispatch": {
+            "model": "claude-sonnet-4-5",
+            "provider_id": "anthropic"
+          }
+        },
+        "cost": {
+          "costUsd": 0.0016,
+          "costCny": 0.0119,
+          "inputTokens": 400,
+          "outputTokens": 30,
+          "totalInputTokens": 400,
+          "cacheWriteTokens": 0,
+          "cacheReadTokens": 0,
+          "thinkingTokens": 0,
+          "inputCostCny": 0.008688,
+          "outputCostCny": 0.003258,
+          "cacheWriteCostCny": 0.0,
+          "cacheReadCostCny": 0.0,
+          "inputCostUsd": 0.0012,
+          "outputCostUsd": 0.00045,
+          "cacheWriteCostUsd": 0.0,
+          "cacheReadCostUsd": 0.0,
+          "cacheSavingsCny": 0.0,
+          "cacheSavingsUsd": 0.0
+        }
+      },
+      {
+        "round": 10,
+        "model": "gpt-4o-mini",
+        "tag": "R10-NO-COST",
+        "usage": {
+          "prompt_tokens": 100,
+          "completion_tokens": 5,
+          "total_tokens": 105
+        }
+      }
+    ],
+    "_agenticContextState": "ACTIVE",
+    "_agenticContextCheckpointCalls": {
+      "call_1": {
+        "args_sha256": "a",
+        "result": "ACCEPTED(cp1_x)"
+      },
+      "call_2": {
+        "args_sha256": "b",
+        "result": "DEFERRED(CANDIDATE_PENDING)"
+      }
+    },
+    "_agenticContextRehydrateCalls": {
+      "call_1": {
+        "args_sha256": "c",
+        "result": "page 1"
+      }
+    },
+    "_agenticContextLastApplied": {
+      "checkpoint_id": "cp1_apply",
+      "archive_id": 4242,
+      "turn_ordinal": 3,
+      "applied_round": 5
+    }
+  },
+  "expected": {
+    "generation_count": 10,
+    "rounds": [
+      1,
+      2,
+      3,
+      4,
+      "fallback",
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "tags": [
+      "R1",
+      "R2-RETRY",
+      "R3",
+      "R4-REACTIVE",
+      "FALLBACK",
+      "R6-FALLBACK",
+      "R7-DISPATCH",
+      "R8-DISPATCH-PROVIDER",
+      "R9-DISPATCH-TASKFALLBACK",
+      "R10-NO-COST"
+    ],
+    "models": [
+      "gpt-4o",
+      "gpt-4o",
+      "gpt-4o",
+      "gpt-4o",
+      "gpt-4o-mini",
+      "claude-sonnet-4-5",
+      "gpt-4o-mini",
+      "claude-sonnet-4-5",
+      "claude-sonnet-4-5",
+      "gpt-4o-mini"
+    ],
+    "providers": [
+      "openai",
+      "openai",
+      "openai",
+      "openai",
+      "openai",
+      "anthropic",
+      "openai",
+      "anthropic",
+      "anthropic",
+      "openai"
+    ],
+    "total_inputs": [
+      2100,
+      3100,
+      1800,
+      4100,
+      1500,
+      4300,
+      500,
+      2200,
+      400,
+      100
+    ],
+    "cache_reads": [
+      1500,
+      2200,
+      1500,
+      3300,
+      0,
+      3000,
+      0,
+      1200,
+      0,
+      0
+    ],
+    "cache_writes": [
+      0,
+      0,
+      0,
+      200,
+      0,
+      500,
+      0,
+      300,
+      0,
+      0
+    ],
+    "reasonings": [
+      0,
+      90,
+      0,
+      40,
+      0,
+      60,
+      0,
+      10,
+      0,
+      0
+    ],
+    "total_input_sum_frozen": 21300,
+    "cost_canonicals": [
+      "{\"cacheReadCostCny\":0.013575,\"cacheReadCostUsd\":0.001875,\"cacheReadTokens\":1500,\"cacheSavingsCny\":0.013575,\"cacheSavingsUsd\":0.001875,\"cacheWriteCostCny\":0,\"cacheWriteCostUsd\":0,\"cacheWriteTokens\":0,\"costCny\":0.0462,\"costUsd\":0.0064,\"inputCostCny\":0.01086,\"inputCostUsd\":0.0015,\"inputTokens\":600,\"outputCostCny\":0.02172,\"outputCostUsd\":0.003,\"outputTokens\":300,\"thinkingTokens\":0,\"totalInputTokens\":2100}",
+      "{\"cacheReadCostCny\":0.01991,\"cacheReadCostUsd\":0.00275,\"cacheReadTokens\":2200,\"cacheSavingsCny\":0.01991,\"cacheSavingsUsd\":0.00275,\"cacheWriteCostCny\":0,\"cacheWriteCostUsd\":0,\"cacheWriteTokens\":0,\"costCny\":0.0666,\"costUsd\":0.0092,\"inputCostCny\":0.01629,\"inputCostUsd\":0.00225,\"inputTokens\":900,\"outputCostCny\":0.030408,\"outputCostUsd\":0.0042,\"outputTokens\":420,\"thinkingTokens\":90,\"totalInputTokens\":3100}",
+      "{\"cacheReadCostCny\":0.013575,\"cacheReadCostUsd\":0.001875,\"cacheReadTokens\":1500,\"cacheSavingsCny\":0.013575,\"cacheSavingsUsd\":0.001875,\"cacheWriteCostCny\":0,\"cacheWriteCostUsd\":0,\"cacheWriteTokens\":0,\"costCny\":0.0624,\"costUsd\":0.0086,\"inputCostCny\":0.00543,\"inputCostUsd\":0.00075,\"inputTokens\":300,\"outputCostCny\":0.04344,\"outputCostUsd\":0.006,\"outputTokens\":600,\"thinkingTokens\":0,\"totalInputTokens\":1800}",
+      "{\"cacheReadCostCny\":0.029865,\"cacheReadCostUsd\":0.004125,\"cacheReadTokens\":3300,\"cacheSavingsCny\":0.029865,\"cacheSavingsUsd\":0.004125,\"cacheWriteCostCny\":0.00362,\"cacheWriteCostUsd\":0.0005,\"cacheWriteTokens\":200,\"costCny\":0.0509,\"costUsd\":0.007,\"inputCostCny\":0.01086,\"inputCostUsd\":0.0015,\"inputTokens\":600,\"outputCostCny\":0.006516,\"outputCostUsd\":0.0009,\"outputTokens\":90,\"thinkingTokens\":40,\"totalInputTokens\":4100}",
+      "{\"cacheReadCostCny\":0,\"cacheReadCostUsd\":0,\"cacheReadTokens\":0,\"cacheSavingsCny\":0,\"cacheSavingsUsd\":0,\"cacheWriteCostCny\":0,\"cacheWriteCostUsd\":0,\"cacheWriteTokens\":0,\"costCny\":0.0022,\"costUsd\":0.0003,\"inputCostCny\":0.001629,\"inputCostUsd\":0.000225,\"inputTokens\":1500,\"outputCostCny\":0.000521,\"outputCostUsd\":0.000072,\"outputTokens\":120,\"thinkingTokens\":0,\"totalInputTokens\":1500}",
+      "{\"cacheReadCostCny\":0.006516,\"cacheReadCostUsd\":0.0009,\"cacheReadTokens\":3000,\"cacheSavingsCny\":0.055929,\"cacheSavingsUsd\":0.007725,\"cacheWriteCostCny\":0.013575,\"cacheWriteCostUsd\":0.001875,\"cacheWriteTokens\":500,\"costCny\":0.0592,\"costUsd\":0.0082,\"inputCostCny\":0.017376,\"inputCostUsd\":0.0024,\"inputTokens\":800,\"outputCostCny\":0.02172,\"outputCostUsd\":0.003,\"outputTokens\":200,\"thinkingTokens\":60,\"totalInputTokens\":4300}",
+      "{\"cacheReadCostCny\":0,\"cacheReadCostUsd\":0,\"cacheReadTokens\":0,\"cacheSavingsCny\":0,\"cacheSavingsUsd\":0,\"cacheWriteCostCny\":0,\"cacheWriteCostUsd\":0,\"cacheWriteTokens\":0,\"costCny\":0.0008,\"costUsd\":0.0001,\"inputCostCny\":0.000543,\"inputCostUsd\":0.000075,\"inputTokens\":500,\"outputCostCny\":0.000261,\"outputCostUsd\":0.000036,\"outputTokens\":60,\"thinkingTokens\":0,\"totalInputTokens\":500}",
+      "{\"cacheReadCostCny\":0.002606,\"cacheReadCostUsd\":0.00036,\"cacheReadTokens\":1200,\"cacheSavingsCny\":0.021829,\"cacheSavingsUsd\":0.003015,\"cacheWriteCostCny\":0.008145,\"cacheWriteCostUsd\":0.001125,\"cacheWriteTokens\":300,\"costCny\":0.0357,\"costUsd\":0.0049,\"inputCostCny\":0.015204,\"inputCostUsd\":0.0021,\"inputTokens\":700,\"outputCostCny\":0.009774,\"outputCostUsd\":0.00135,\"outputTokens\":90,\"thinkingTokens\":10,\"totalInputTokens\":2200}",
+      "{\"cacheReadCostCny\":0,\"cacheReadCostUsd\":0,\"cacheReadTokens\":0,\"cacheSavingsCny\":0,\"cacheSavingsUsd\":0,\"cacheWriteCostCny\":0,\"cacheWriteCostUsd\":0,\"cacheWriteTokens\":0,\"costCny\":0.0119,\"costUsd\":0.0016,\"inputCostCny\":0.008688,\"inputCostUsd\":0.0012,\"inputTokens\":400,\"outputCostCny\":0.003258,\"outputCostUsd\":0.00045,\"outputTokens\":30,\"thinkingTokens\":0,\"totalInputTokens\":400}"
+    ],
+    "compaction_span": {
+      "kind": "compaction",
+      "calls": 2,
+      "tokens": {
+        "input": 1200,
+        "output": 150,
+        "cacheRead": 900,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalInput": 1200
+      }
+    },
+    "context_spans": {
+      "context_checkpoint": 2,
+      "context_apply": 1,
+      "context_rewrite": 1,
+      "context_rehydrate": 1
+    },
+    "task_mode": "auto"
+  }
+}

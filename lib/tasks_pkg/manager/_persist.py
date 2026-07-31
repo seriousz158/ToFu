@@ -555,6 +555,19 @@ def persist_task_result(task):
     #   thread so it never delays task completion or the next queued message.
     _maybe_refresh_project_summary(task)
 
+    # ★ TASK-001 CP-001D: terminal Langfuse thin-adapter hook. Runs after ALL
+    #   durable work (persist + sync + queue + summary) and BEFORE the heavy-
+    #   state release so the adapter can still read the full task ledger.
+    #   Fail-open by contract: SDK missing, init/emit/flush failures and a
+    #   bounded-wait timeout drop ONLY telemetry — never task output, status,
+    #   Agent Context state, persistence or queue progress.
+    try:
+        from lib.tasks_pkg.agent_context.langfuse_adapter import emit_task_trace
+        emit_task_trace(task)
+    except Exception as _lf_e:
+        logger.debug('[Task %s] Langfuse adapter hook failed (non-fatal): %s',
+                     task['id'][:8], _lf_e)
+
     # ★ Release the heavy per-task input state now that everything durable is
     #   in the DB and all in-turn consumers (sync, queue drain, summary) have
     #   run. This is the RSS-at-source fix for the shared-cgroup OOM: a

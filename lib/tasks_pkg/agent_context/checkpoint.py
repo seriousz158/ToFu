@@ -1,4 +1,6 @@
 """CP-001B: task-local checkpoint candidates and the archive + rev-CAS apply.
+CP-001C: receipt rehydrate with wire-bounded paging and terminal DEGRADED
+Context-tool stripping.
 
 Frozen behaviour (TASK-001 CP-001B IFG):
 
@@ -49,10 +51,25 @@ Frozen behaviour (TASK-001 CP-001B IFG):
   enter the terminal DEGRADED state (activation.py blocks re-activation;
   the handler rejects new checkpoints). An orphan archive (no APPLIED
   marker) must never be rehydrated.
-- ``context_rehydrate`` is a fail-closed stub:
-  REJECTED(NOT_AVAILABLE_CP001C); it never reads an archive. The full
-  DEGRADED matrix and rehydrate execution belong to CP-001C and are NOT
-  implemented here.
+- ``context_rehydrate`` (CP-001C) restores one verified, bounded archive
+  page per call. The unique APPLIED receipt in the persisted raw
+  conversation is the only authority; the identity scope and the archive
+  content SHA-256 are re-verified before any archive byte is returned.
+  Pages are priced on the complete tool message the next round receives
+  — the serialized ACCEPTED payload plus the fixed structural overhead,
+  via the same ``cheap_estimate`` heuristic — never on the raw items'
+  top-level fields or the JSON text alone — so nested ``toolRounds`` or
+  provider-specific raw content cannot bypass ``max_tokens``. A first
+  item over budget is REJECTED(FIRST_ITEM_EXCEEDS_BUDGET) with no state
+  change; receipt/archive/cursor invariant failures are terminal
+  (DEGRADED). Continuation cursors are task-local, single-use and bound
+  to the receipt identity; restarting from page one expires the previous
+  continuation normally. Each round returns at most ONE ACCEPTED page —
+  further calls in the same round are REJECTED(ROUND_PAGE_LIMIT) without
+  consuming, expiring or issuing any cursor — which keeps the page's L0
+  round-aggregate budget exemption (``_BUDGET_EXEMPT_TOOLS``) bounded:
+  replacing the page JSON with a disk preview would silently destroy the
+  messages/next_cursor contract the model must receive.
 - off mode stays fully inert: no Prompt / Tool Schema / L0-L3 / messages /
   store change.
 """
@@ -63,6 +80,7 @@ import copy
 import hashlib
 import json
 import os
+import secrets
 import threading
 
 from lib.log import get_logger
@@ -75,6 +93,7 @@ from lib.tasks_pkg.agent_context.activation import (
     DEGRADED_APPLY_ERROR,
     DEGRADED_ARCHIVE_FAILED,
     DEGRADED_CAS_EXHAUSTED,
+    DEGRADED_REHYDRATE_INVARIANT,
     DEGRADED_SCOPE_MISMATCH,
     DEGRADED_SINGLE_WRITER_LOST,
     STATE_ACTIVE,
@@ -83,7 +102,10 @@ from lib.tasks_pkg.agent_context.activation import (
 )
 from lib.tasks_pkg.agent_context.tool_defs import (
     MAX_CHECKPOINT_PARAMS_BYTES,
+    MAX_REHYDRATE_TOKENS,
+    MIN_REHYDRATE_TOKENS,
     context_checkpoint_tool,
+    context_rehydrate_tool,
 )
 
 logger = get_logger(__name__)
@@ -105,8 +127,14 @@ REJECT_ARGUMENTS_TOO_LARGE = 'ARGUMENTS_TOO_LARGE'
 REJECT_SCHEMA_VIOLATION = 'SCHEMA_VIOLATION'
 REJECT_TOOL_CALL_ID_CONFLICT = 'TOOL_CALL_ID_CONFLICT'
 REJECT_STATE_DEGRADED = 'STATE_DEGRADED'
-REJECT_NOT_AVAILABLE_CP001C = 'NOT_AVAILABLE_CP001C'
 REJECT_RECEIPT_NOT_SMALLER = 'RECEIPT_NOT_SMALLER'
+REJECT_CHECKPOINT_NOT_APPLIED = 'CHECKPOINT_NOT_APPLIED'
+REJECT_ARCHIVE_UNAVAILABLE = 'ARCHIVE_UNAVAILABLE'
+REJECT_REHYDRATE_INVARIANT = 'REHYDRATE_INVARIANT'
+REJECT_CURSOR_MISMATCH = 'CURSOR_MISMATCH'
+REJECT_CURSOR_EXPIRED = 'CURSOR_EXPIRED'
+REJECT_FIRST_ITEM_EXCEEDS_BUDGET = 'FIRST_ITEM_EXCEEDS_BUDGET'
+REJECT_ROUND_PAGE_LIMIT = 'ROUND_PAGE_LIMIT'
 
 DEFER_STATE_NOT_ACTIVE = 'STATE_NOT_ACTIVE'
 DEFER_CANDIDATE_PENDING = 'CANDIDATE_PENDING'
@@ -122,6 +150,7 @@ _CHECKPOINT_FIELD_TYPES = {
     for name, spec in
     _CHECKPOINT_PARAMS['properties']['checkpoint']['properties'].items()
 }
+_REHYDRATE_PARAMS = context_rehydrate_tool()['function']['parameters']
 
 
 # ══════════════════════════════════════════════════════════
@@ -188,6 +217,35 @@ def _validate_schema(fn_args) -> str | None:
             if (not isinstance(value, list)
                     or any(not isinstance(item, str) for item in value)):
                 return f'checkpoint.{field} must be an array of strings'
+    return None
+
+
+def _validate_rehydrate_schema(fn_args) -> str | None:
+    """Validate the frozen context_rehydrate schema without accepting bool.
+
+    Python considers ``bool`` an ``int``; the explicit type check keeps the
+    advertised JSON integer contract from accepting ``true`` or ``false``.
+    """
+    if not isinstance(fn_args, dict):
+        return 'arguments must be a JSON object'
+    allowed = set(_REHYDRATE_PARAMS['properties'])
+    extra = sorted(set(fn_args) - allowed)
+    if extra:
+        return 'unknown argument(s): ' + ','.join(extra)
+    for name in _REHYDRATE_PARAMS['required']:
+        if name not in fn_args:
+            return f'missing required argument: {name}'
+    if not isinstance(fn_args['checkpoint_id'], str):
+        return 'checkpoint_id must be a string'
+    if not isinstance(fn_args['reason'], str):
+        return 'reason must be a string'
+    if 'cursor' in fn_args and not isinstance(fn_args['cursor'], str):
+        return 'cursor must be a string'
+    max_tokens = fn_args['max_tokens']
+    if (type(max_tokens) is not int
+            or not MIN_REHYDRATE_TOKENS <= max_tokens <= MAX_REHYDRATE_TOKENS):
+        return (f'max_tokens must be an integer in '
+                f'[{MIN_REHYDRATE_TOKENS}, {MAX_REHYDRATE_TOKENS}]')
     return None
 
 
@@ -549,10 +607,377 @@ def _checkpoint_tool_result_locked(*, task, tool_call_id, fn_args,
         }))
 
 
+def _find_applied_marker(raw, checkpoint_id: str, expected_scope: str):
+    """Return the unique verified APPLIED marker for this checkpoint.
+
+    The persisted raw conversation is the only reliable source here: the
+    prompt transform intentionally removes internal marker metadata before a
+    later task receives its live prompt.
+    """
+    matches = []
+    for message in raw or []:
+        if not isinstance(message, dict) or MARKER_FIELD not in message:
+            continue
+        marker = message.get(MARKER_FIELD)
+        if isinstance(marker, dict) and marker.get('checkpoint_id') == checkpoint_id:
+            if message.get('role') != 'assistant':
+                return None, REJECT_REHYDRATE_INVARIANT
+            matches.append(marker)
+    if not matches:
+        return None, REJECT_CHECKPOINT_NOT_APPLIED
+    if len(matches) != 1:
+        return None, REJECT_REHYDRATE_INVARIANT
+    marker = matches[0]
+    archive_id = marker.get('archive_id')
+    if (marker.get('version') != MARKER_VERSION
+            or marker.get('status') != 'APPLIED'
+            or marker.get('checkpoint_id') != checkpoint_id
+            or type(archive_id) is not int or archive_id <= 0
+            or not isinstance(marker.get('scope_sha256'), str)
+            or not isinstance(marker.get('content_sha256'), str)
+            or marker.get('scope_sha256') != expected_scope):
+        return None, REJECT_REHYDRATE_INVARIANT
+    return marker, None
+
+
+def _rehydrate_invariant_result(task, ledger, tool_call_id, args_sha,
+                                code: str, detail: str) -> str:
+    mark_degraded(task, DEGRADED_REHYDRATE_INVARIANT)
+    return _record(ledger, tool_call_id, args_sha,
+                   _result(STATUS_REJECTED, code, detail))
+
+
+def _cursor_mismatch_result(task, ledger, tool_call_id, args_sha,
+                            detail: str) -> str:
+    return _rehydrate_invariant_result(
+        task, ledger, tool_call_id, args_sha, REJECT_CURSOR_MISMATCH, detail)
+
+
+def _expire_pending_rehydrate_cursors(task: dict, cursors: dict,
+                                      checkpoint_id: str) -> None:
+    """A caller that explicitly restarts a checkpoint expires its continuations.
+
+    This creates a deterministic normal-expiry path without a wall-clock or
+    conversation-wide TTL lock.  Consumed cursors intentionally remain a
+    mismatch: only an unconsumed cursor superseded by an explicit restart of
+    the same checkpoint is a normal expiry.
+    """
+    expired = task.setdefault('_agenticContextExpiredRehydrateCursors', {})
+    for cursor, record in list(cursors.items()):
+        if (isinstance(record, dict) and not record.get('consumed')
+                and record.get('checkpoint_id') == checkpoint_id):
+            expired[cursor] = True
+            del cursors[cursor]
+
+
+def _new_rehydrate_cursor(cursors: dict, expired: dict) -> str:
+    while True:
+        cursor = secrets.token_urlsafe(24)
+        if cursor not in cursors and cursor not in expired:
+            return cursor
+
+
+def _has_live_continuation(task, cursors: dict, conv_id: str,
+                           checkpoint_id: str) -> bool:
+    """An unconsumed task-local continuation for THIS checkpoint exists.
+
+    Such a cursor could only have been issued after this task verified the
+    APPLIED receipt, so it proves the receipt existed — regardless of what
+    the current call carries (the cursor itself, a forged one, or none).
+    Consumed cursors and cursors of other tasks, conversations or
+    checkpoints are no proof; expired cursors no longer live in ``cursors``.
+    """
+    for record in cursors.values():
+        if (isinstance(record, dict) and not record.get('consumed')
+                and record.get('task_id') == task.get('id')
+                and record.get('conv_id') == conv_id
+                and record.get('checkpoint_id') == checkpoint_id):
+            return True
+    return False
+
+
+def _rehydrate_tool_result_locked(*, task, tool_call_id, fn_args,
+                                  round_num, ledger, args_sha) -> str:
+    entry = ledger.get(tool_call_id) if args_sha is not None else None
+    if entry is not None:
+        if entry['args_sha256'] == args_sha:
+            return entry['result']
+        return _result(STATUS_REJECTED, REJECT_TOOL_CALL_ID_CONFLICT,
+                       'tool_call_id was already used with different arguments')
+    if args_sha is None:
+        return _result(STATUS_REJECTED, REJECT_SCHEMA_VIOLATION,
+                       'arguments are not canonical-JSON representable')
+
+    state = task.get('_agenticContextState')
+    if state == STATE_DEGRADED:
+        return _record(ledger, tool_call_id, args_sha, _result(
+            STATUS_REJECTED, REJECT_STATE_DEGRADED,
+            'agentic context is DEGRADED for this task '
+            f"({task.get('_agenticContextDegradedReason') or 'unknown'})"))
+    if state != STATE_ACTIVE:
+        return _record(ledger, tool_call_id, args_sha, _result(
+            STATUS_DEFERRED, DEFER_STATE_NOT_ACTIVE,
+            'agentic context is not ACTIVE for this task'))
+
+    schema_error = _validate_rehydrate_schema(fn_args)
+    if schema_error is not None:
+        return _record(ledger, tool_call_id, args_sha, _result(
+            STATUS_REJECTED, REJECT_SCHEMA_VIOLATION, schema_error))
+
+    conv_id = task.get('convId') or ''
+    if not conv_id:
+        return _record(ledger, tool_call_id, args_sha, _result(
+            STATUS_REJECTED, REJECT_CHECKPOINT_NOT_APPLIED,
+            'task has no conversation identity'))
+
+    checkpoint_id = fn_args['checkpoint_id']
+    cursor = fn_args.get('cursor')
+    cursors = task.setdefault('_agenticContextRehydrateCursors', {})
+    expired = task.setdefault('_agenticContextExpiredRehydrateCursors', {})
+    cursor_record = cursors.get(cursor) if cursor is not None else None
+    cursor_problem = None
+    if isinstance(cursor_record, dict):
+        if cursor_record.get('consumed'):
+            cursor_problem = 'cursor was already consumed by a different tool call'
+        elif (cursor_record.get('task_id') != task.get('id')
+              or cursor_record.get('conv_id') != conv_id
+              or cursor_record.get('checkpoint_id') != checkpoint_id):
+            cursor_problem = (
+                'cursor does not match this task, conversation, or checkpoint')
+
+    # The APPLIED receipt is the only rehydrate authority. Validate it before
+    # examining an untrusted cursor so a missing/orphan receipt without a
+    # task-local cursor remains the normal CHECKPOINT_NOT_APPLIED outcome and
+    # never reaches archive storage. A live task-local continuation proves
+    # this task already verified the receipt — whether or not the current
+    # call carries it — so losing the receipt (or the raw conversation
+    # carrying it) afterwards is a terminal receipt/cursor invariant
+    # failure, not a normal miss.
+    from lib.tasks_pkg.agent_context import store as _store
+    loaded = _store.load_raw_conversation(conv_id)
+    if not loaded:
+        if cursor_problem is not None:
+            return _cursor_mismatch_result(
+                task, ledger, tool_call_id, args_sha, cursor_problem)
+        if _has_live_continuation(task, cursors, conv_id, checkpoint_id):
+            return _rehydrate_invariant_result(
+                task, ledger, tool_call_id, args_sha,
+                REJECT_REHYDRATE_INVARIANT,
+                'a task-local continuation cursor exists but the live '
+                'conversation can no longer be loaded')
+        return _record(ledger, tool_call_id, args_sha, _result(
+            STATUS_REJECTED, REJECT_CHECKPOINT_NOT_APPLIED,
+            'no live conversation receipt exists for this checkpoint'))
+    raw, _rev = loaded
+    expected_scope = _compute_scope_sha256(task, conv_id)
+    marker, marker_error = _find_applied_marker(raw, checkpoint_id, expected_scope)
+    if marker_error == REJECT_CHECKPOINT_NOT_APPLIED:
+        # A known, task-local cursor can prove that its checkpoint id or
+        # consumption was altered even if the altered id has no marker.
+        if cursor_problem is not None:
+            return _cursor_mismatch_result(
+                task, ledger, tool_call_id, args_sha, cursor_problem)
+        if _has_live_continuation(task, cursors, conv_id, checkpoint_id):
+            return _rehydrate_invariant_result(
+                task, ledger, tool_call_id, args_sha,
+                REJECT_REHYDRATE_INVARIANT,
+                'a task-local continuation cursor exists but the APPLIED '
+                'receipt is no longer present')
+        return _record(ledger, tool_call_id, args_sha, _result(
+            STATUS_REJECTED, REJECT_CHECKPOINT_NOT_APPLIED,
+            'no unique APPLIED receipt exists for this checkpoint'))
+    if marker_error is not None:
+        return _rehydrate_invariant_result(
+            task, ledger, tool_call_id, args_sha, marker_error,
+            'APPLIED receipt failed its invariant validation')
+
+    archive_id = marker['archive_id']
+    if cursor is not None:
+        if cursor in expired:
+            return _record(ledger, tool_call_id, args_sha, _result(
+                STATUS_REJECTED, REJECT_CURSOR_EXPIRED,
+                'cursor was superseded by a restart from page one'))
+        cursor_record = cursors.get(cursor)
+        if not isinstance(cursor_record, dict):
+            return _cursor_mismatch_result(
+                task, ledger, tool_call_id, args_sha,
+                'cursor is unknown for this task')
+        if cursor_problem is not None:
+            return _cursor_mismatch_result(
+                task, ledger, tool_call_id, args_sha, cursor_problem)
+    if cursor_record is not None:
+        offset = cursor_record.get('offset')
+        if (cursor_record.get('archive_id') != archive_id
+                or cursor_record.get('scope_sha256') != marker['scope_sha256']
+                or cursor_record.get('content_sha256') != marker['content_sha256']
+                or type(offset) is not int or offset < 0):
+            return _cursor_mismatch_result(
+                task, ledger, tool_call_id, args_sha,
+                'cursor receipt or offset does not match the APPLIED marker')
+    else:
+        offset = 0
+
+    archive = _store.load_transcript_archive(archive_id, conv_id)
+    if archive is None:
+        return _rehydrate_invariant_result(
+            task, ledger, tool_call_id, args_sha, REJECT_ARCHIVE_UNAVAILABLE,
+            'APPLIED receipt archive is unavailable for this conversation')
+    if not isinstance(archive, list) or not archive:
+        return _rehydrate_invariant_result(
+            task, ledger, tool_call_id, args_sha, REJECT_REHYDRATE_INVARIANT,
+            'APPLIED receipt archive is not a non-empty transcript list')
+    try:
+        content_sha256 = canonical_sha256(archive)
+    except (CanonicalizationError, ValueError, TypeError):
+        return _rehydrate_invariant_result(
+            task, ledger, tool_call_id, args_sha, REJECT_REHYDRATE_INVARIANT,
+            'APPLIED receipt archive cannot be canonically verified')
+    if content_sha256 != marker['content_sha256']:
+        return _rehydrate_invariant_result(
+            task, ledger, tool_call_id, args_sha, REJECT_REHYDRATE_INVARIANT,
+            'APPLIED receipt archive content hash does not match')
+    if offset >= len(archive):
+        return _cursor_mismatch_result(
+            task, ledger, tool_call_id, args_sha,
+            'cursor offset is outside the verified archive')
+
+    max_tokens = fn_args['max_tokens']
+    page = []
+    page_tokens = 0
+    next_offset = offset
+    for message in archive[offset:]:
+        candidate_page = page + [message]
+        candidate_tokens = _rehydrate_page_wire_tokens(
+            candidate_page, checkpoint_id)
+        if candidate_tokens > max_tokens:
+            if not page:
+                return _record(ledger, tool_call_id, args_sha, _result(
+                    STATUS_REJECTED, REJECT_FIRST_ITEM_EXCEEDS_BUDGET,
+                    'the first complete archive item exceeds max_tokens'))
+            break
+        page = candidate_page
+        page_tokens = candidate_tokens
+        next_offset += 1
+
+    # FINDING-CP001C-01: at most one ACCEPTED page per round. The L0
+    # round-aggregate budget exempts ``context_rehydrate`` (a disk preview
+    # would silently destroy the messages/next_cursor paging contract),
+    # and this cap is what keeps that exemption bounded: one round adds at
+    # most one wire-priced page. The check sits AFTER paging, so a budget
+    # rejection never spends the round's slot, and BEFORE any cursor
+    # consumption or expiry, so a capped call leaves continuation state
+    # untouched and the same call succeeds in a later round.
+    round_key = int(round_num or 0)
+    accepted_pages = task.setdefault('_agenticContextRehydrateRoundPages', {})
+    if round_key in accepted_pages:
+        return _record(ledger, tool_call_id, args_sha, _result(
+            STATUS_REJECTED, REJECT_ROUND_PAGE_LIMIT,
+            'an ACCEPTED rehydrate page was already returned in this round; '
+            'retry in the next round'))
+
+    # The reported token count is the same wire upper bound the budget
+    # check enforced, so ``returned_tokens <= max_tokens`` holds for every
+    # ACCEPTED page by construction.
+    returned_tokens = page_tokens
+    complete = next_offset == len(archive)
+    if cursor_record is not None:
+        cursor_record['consumed'] = True
+    else:
+        _expire_pending_rehydrate_cursors(task, cursors, checkpoint_id)
+
+    payload = {
+        'status': STATUS_ACCEPTED,
+        'checkpoint_id': checkpoint_id,
+        'messages': copy.deepcopy(page),
+        'returned_tokens': returned_tokens,
+        'complete': complete,
+    }
+    if not complete:
+        next_cursor = _new_rehydrate_cursor(cursors, expired)
+        cursors[next_cursor] = {
+            'task_id': task.get('id'),
+            'conv_id': conv_id,
+            'checkpoint_id': checkpoint_id,
+            'archive_id': archive_id,
+            'scope_sha256': marker['scope_sha256'],
+            'content_sha256': marker['content_sha256'],
+            'offset': next_offset,
+            'consumed': False,
+            'issued_round': int(round_num or 0),
+        }
+        payload['next_cursor'] = next_cursor
+    accepted_pages[round_key] = tool_call_id
+    return _record(ledger, tool_call_id, args_sha,
+                   json.dumps(payload, ensure_ascii=False, sort_keys=True))
+
+
+#: Wire-budget placeholders keep the measured payload shape at its upper
+#: bound: ``returned_tokens`` never exceeds ``MAX_REHYDRATE_TOKENS`` (an
+#: accepted page must fit the caller's budget, itself capped there), and a
+#: continuation cursor is always 32 urlsafe chars
+#: (``secrets.token_urlsafe(24)``). A not-complete page carries one more
+#: field than a complete one, so measuring the not-complete shape covers
+#: both.
+_RETURNED_TOKENS_PLACEHOLDER = MAX_REHYDRATE_TOKENS
+_CURSOR_PLACEHOLDER = '0' * 32
+
+
+def _rehydrate_page_wire_tokens(page, checkpoint_id: str) -> int:
+    """Upper-bound token cost of returning ``page`` as the tool result.
+
+    The raw conversation form stores tool calls and results in nested
+    fields (``assistant.toolRounds`` and any provider-specific payloads)
+    that the message-walking estimators never see, so pricing the raw
+    items directly can under-count the real tool result by orders of
+    magnitude. The budget is therefore priced on the COMPLETE tool message
+    the next round receives — the serialized ACCEPTED payload as the tool
+    content, estimated with the same ``cheap_estimate`` heuristic the
+    request assembly applies, including its fixed structural overhead.
+    Every returned byte contributes, however deeply it is nested, and the
+    declared budget is the price the model actually pays.
+    """
+    from lib.token_counter.heuristic import cheap_estimate
+
+    payload = {
+        'status': STATUS_ACCEPTED,
+        'checkpoint_id': checkpoint_id,
+        'messages': page,
+        'returned_tokens': _RETURNED_TOKENS_PLACEHOLDER,
+        'complete': False,
+        'next_cursor': _CURSOR_PLACEHOLDER,
+    }
+    return cheap_estimate([{
+        'role': 'tool',
+        'tool_call_id': 'call_rehydrate_page',
+        'content': json.dumps(payload, ensure_ascii=False, sort_keys=True),
+    }])
+
+
 def rehydrate_tool_result(*, task, tool_call_id, fn_args, round_num) -> str:
-    """Fail-closed CP-001C stub: registered, never reads an archive."""
-    return _result(STATUS_REJECTED, REJECT_NOT_AVAILABLE_CP001C,
-                   'context_rehydrate is not available until CP-001C')
+    """Restore one verified, bounded archive page under the task-local lock."""
+    ledger = None
+    args_sha = None
+    try:
+        _canonical, args_sha = _canonical_args(fn_args)
+        lock = task.setdefault('_agenticContextCheckpointLock', threading.Lock())
+        with lock:
+            ledger = task.setdefault('_agenticContextRehydrateCalls', {})
+            return _rehydrate_tool_result_locked(
+                task=task, tool_call_id=tool_call_id, fn_args=fn_args,
+                round_num=round_num, ledger=ledger, args_sha=args_sha)
+    except Exception as e:
+        logger.warning('[AgenticContext] rehydrate failed closed: %s', e,
+                       exc_info=True)
+        mark_degraded(task, DEGRADED_APPLY_ERROR)
+        result = _result(
+            STATUS_REJECTED, REJECT_STATE_DEGRADED,
+            f'agentic context is DEGRADED for this task '
+            f'({DEGRADED_APPLY_ERROR})')
+        if not isinstance(ledger, dict):
+            existing = task.get('_agenticContextRehydrateCalls')
+            ledger = existing if isinstance(existing, dict) else {}
+            task['_agenticContextRehydrateCalls'] = ledger
+        return _record(ledger, tool_call_id, args_sha, result)
 
 
 # ══════════════════════════════════════════════════════════
@@ -611,8 +1036,8 @@ def _render_receipt(candidate, archive_id, unit_len: int) -> str:
         f"Open items: {_join(checkpoint['open_items'])}",
         f"Next action: {checkpoint['next_action']}",
         f"Reason: {args['reason']}",
-        'Restoration via context_rehydrate becomes available in a later '
-        'checkpoint.',
+        'If archived details are needed, call context_rehydrate with '
+        f"checkpoint_id={candidate['checkpoint_id']}.",
     ]
     return '\n'.join(lines)
 
