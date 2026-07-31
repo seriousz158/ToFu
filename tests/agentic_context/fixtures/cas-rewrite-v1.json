@@ -1,0 +1,359 @@
+{
+  "fixture_version": "cas-rewrite-v1",
+  "description": "TASK-001 CP-001B apply path: archive-before-CAS ordering, single-UPDATE raw rewrite + APPLIED marker, rev-CAS with one bounded reload/revalidate/rebuild retry reusing the same archive, prompt-side splice only after CAS success, and every DEGRADED trigger.",
+  "conv_id": "conv_cp1b_cas",
+  "task_id": "task_cp1b_cas",
+  "tool_call_id": "call_cp_cas01",
+  "round_num": 2,
+  "initial_rev": 41,
+  "archive_id_sequence": [
+    9001
+  ],
+  "args": {
+    "reason": "phase_complete",
+    "checkpoint": {
+      "goal": "Ship the candidate seam",
+      "stable_facts": [
+        "rev-CAS guards the rewrite"
+      ],
+      "decisions": [
+        "archive before CAS"
+      ],
+      "completed": [
+        "candidate accepted"
+      ],
+      "open_items": [
+        "land the marker"
+      ],
+      "next_action": "apply at the next round boundary"
+    }
+  },
+  "turns": [
+    {
+      "user": "first question",
+      "segment": [
+        {
+          "role": "assistant",
+          "content": "Short answer."
+        }
+      ]
+    },
+    {
+      "user": "second question",
+      "segment": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call_big_0001",
+              "type": "function",
+              "function": {
+                "name": "read_files",
+                "arguments": "{\"paths\":[\"big.py\"]}"
+              }
+            }
+          ]
+        },
+        {
+          "role": "tool",
+          "tool_call_id": "call_big_0001",
+          "name": "read_files",
+          "content": "BIG_CONTENT_PADDING_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
+        },
+        {
+          "role": "assistant",
+          "content": "Read the big file and summarized it."
+        }
+      ]
+    },
+    {
+      "user": "current question",
+      "segment": [
+        {
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "id": "call_cp_cas01",
+              "type": "function",
+              "function": {
+                "name": "context_checkpoint",
+                "arguments": "{\"reason\":\"phase_complete\"}"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "raw_messages": [
+    {
+      "role": "user",
+      "content": "first question"
+    },
+    {
+      "role": "assistant",
+      "content": "Short answer."
+    },
+    {
+      "role": "user",
+      "content": "second question"
+    },
+    {
+      "role": "assistant",
+      "content": "Read the big file and summarized it.",
+      "toolRounds": [
+        {
+          "toolCallId": "call_big_0001",
+          "toolName": "read_files",
+          "toolArgs": "{\"paths\":[\"big.py\"]}",
+          "toolContent": "BIG_CONTENT_PADDING_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+          "status": "done",
+          "roundNum": 1,
+          "llmRound": 1
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": "current question"
+    },
+    {
+      "role": "assistant",
+      "content": ""
+    }
+  ],
+  "queued_user_append": {
+    "role": "user",
+    "content": "queued follow-up while applying"
+  },
+  "expected_unit_turn_ordinal": 1,
+  "expected_unit_raw_span": [
+    3,
+    4
+  ],
+  "expected_prompt_span": [
+    3,
+    6
+  ],
+  "marker_field": "_agenticContextCheckpoint",
+  "marker_required_keys": [
+    "archive_id",
+    "checkpoint_id",
+    "content_sha256",
+    "scope_sha256",
+    "source_round",
+    "source_task_id",
+    "status",
+    "version"
+  ],
+  "marker_status": "APPLIED",
+  "marker_version": 1,
+  "archive_trigger": "agent_checkpoint",
+  "degraded_reasons": [
+    "ARCHIVE_FAILED",
+    "SCOPE_MISMATCH",
+    "SINGLE_WRITER_LOST",
+    "CAS_EXHAUSTED",
+    "APPLY_ERROR"
+  ],
+  "cases": [
+    {
+      "name": "happy_apply",
+      "expect": {
+        "apply_return": true,
+        "applied": true,
+        "state_after": "ACTIVE",
+        "archive_calls": 1,
+        "cas_calls": 1,
+        "server_store_saves": 1,
+        "usage_cache_invalidations": 1,
+        "replay_after_apply_same_result": true,
+        "client_notifies": 1
+      }
+    },
+    {
+      "name": "archive_failure_degrades",
+      "archive_returns": [
+        null
+      ],
+      "expect": {
+        "apply_return": false,
+        "degraded": "ARCHIVE_FAILED",
+        "archive_calls": 1,
+        "cas_calls": 0,
+        "server_store_saves": 0,
+        "usage_cache_invalidations": 0,
+        "prompt_unchanged": true,
+        "raw_unchanged": true,
+        "client_notifies": 0
+      }
+    },
+    {
+      "name": "cas_miss_once_reload_preserves_new_tail",
+      "cas_results": [
+        0,
+        1
+      ],
+      "reload_mutation": "append_queued_user",
+      "expect": {
+        "apply_return": true,
+        "applied": true,
+        "state_after": "ACTIVE",
+        "archive_calls": 1,
+        "cas_calls": 2,
+        "tail_preserved": true,
+        "same_archive_id": true,
+        "client_notifies": 1
+      }
+    },
+    {
+      "name": "cas_miss_twice_degrades",
+      "cas_results": [
+        0,
+        0
+      ],
+      "expect": {
+        "apply_return": false,
+        "degraded": "CAS_EXHAUSTED",
+        "archive_calls": 1,
+        "cas_calls": 2,
+        "orphan_archive": true,
+        "no_marker_in_raw": true,
+        "prompt_unchanged": true,
+        "client_notifies": 0
+      }
+    },
+    {
+      "name": "prompt_prefix_tampered_degrades",
+      "prompt_mutation": "prefix",
+      "expect": {
+        "apply_return": false,
+        "degraded": "SCOPE_MISMATCH",
+        "store_loads": 0,
+        "archive_calls": 0,
+        "cas_calls": 0,
+        "prompt_unchanged_by_apply": true,
+        "client_notifies": 0
+      }
+    },
+    {
+      "name": "prompt_segment_tampered_degrades",
+      "prompt_mutation": "segment",
+      "expect": {
+        "apply_return": false,
+        "degraded": "SCOPE_MISMATCH",
+        "store_loads": 0,
+        "archive_calls": 0,
+        "cas_calls": 0,
+        "client_notifies": 0
+      }
+    },
+    {
+      "name": "raw_unit_tampered_degrades",
+      "raw_mutation": "unit_content",
+      "expect": {
+        "apply_return": false,
+        "degraded": "SCOPE_MISMATCH",
+        "archive_calls": 0,
+        "cas_calls": 0,
+        "prompt_unchanged": true,
+        "client_notifies": 0
+      }
+    },
+    {
+      "name": "raw_following_anchor_tampered_degrades",
+      "raw_mutation": "following_user",
+      "expect": {
+        "apply_return": false,
+        "degraded": "SCOPE_MISMATCH",
+        "archive_calls": 0,
+        "cas_calls": 0,
+        "client_notifies": 0
+      }
+    },
+    {
+      "name": "scope_identity_changed_degrades",
+      "identity_mutation": "project_path",
+      "expect": {
+        "apply_return": false,
+        "degraded": "SCOPE_MISMATCH",
+        "archive_calls": 0,
+        "cas_calls": 0,
+        "prompt_unchanged": true,
+        "client_notifies": 0
+      }
+    },
+    {
+      "name": "single_writer_lost_degrades",
+      "sibling": true,
+      "expect": {
+        "apply_return": false,
+        "degraded": "SINGLE_WRITER_LOST",
+        "archive_calls": 0,
+        "cas_calls": 0,
+        "client_notifies": 0
+      }
+    },
+    {
+      "name": "store_raises_degrades",
+      "store_error": true,
+      "expect": {
+        "apply_return": false,
+        "degraded": "APPLY_ERROR",
+        "archive_calls": 0,
+        "cas_calls": 0,
+        "prompt_unchanged": true,
+        "client_notifies": 0
+      }
+    },
+    {
+      "name": "no_candidate_inert",
+      "skip_candidate": true,
+      "expect": {
+        "apply_return": false,
+        "state_after": "ACTIVE",
+        "store_loads": 0,
+        "archive_calls": 0,
+        "cas_calls": 0,
+        "server_store_saves": 0,
+        "usage_cache_invalidations": 0,
+        "prompt_unchanged": true,
+        "client_notifies": 0
+      }
+    },
+    {
+      "name": "degraded_terminal_no_reactivation",
+      "store_error": true,
+      "post_checks": {
+        "activation_keeps_degraded": true,
+        "handler_rejects": {
+          "status": "REJECTED",
+          "code": "STATE_DEGRADED"
+        },
+        "rehydrate_still_stubbed": {
+          "status": "REJECTED",
+          "code": "NOT_AVAILABLE_CP001C"
+        }
+      },
+      "expect": {
+        "apply_return": false,
+        "degraded": "APPLY_ERROR",
+        "client_notifies": 0
+      }
+    }
+  ],
+  "scope_identity": {
+    "payload_keys": [
+      "branch",
+      "conv_id",
+      "principal",
+      "project",
+      "version"
+    ],
+    "version": 1,
+    "principal": "user_id:1",
+    "project": "",
+    "branch": "main",
+    "note": "scope_sha256 = canonical_sha256({version, principal, project, branch, conv_id}); principal falls back to the chatui single-user row owner user_id:1 when task['_profileScope'] is empty; branch entries never activate, so candidates only exist on the main timeline"
+  }
+}

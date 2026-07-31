@@ -14,6 +14,7 @@ Shared DRY primitives live in ``_adapter.py`` (``simple_call``,
 # Import all handler modules to trigger their @tool_registry registrations.
 # Order doesn't matter — each module registers independently.
 from lib.tasks_pkg.handlers import (  # noqa: F401
+    agent_context,
     browser,
     code_exec,
     mcp,

@@ -780,6 +780,19 @@ def run_task(task: dict[str, Any]) -> None:
                 #   PREVIOUS round's end was already emitted at its own exit).
                 break
 
+            # ── Agentic context (CP-001B): apply a pending checkpoint ──
+            #   Runs at the TOP of the round, BEFORE the ROUND_START event
+            #   and the compaction pipeline, so the archive + rev-CAS
+            #   rewrite lands on a clean boundary. Inert fast path when no
+            #   candidate is pending (off-mode byte baseline untouched);
+            #   fail-closed into the terminal DEGRADED state on any
+            #   archive/scope/CAS error — never into the task loop.
+            from lib.tasks_pkg.agent_context.checkpoint import (
+                maybe_apply_context_checkpoint as _agentic_ctx_apply,
+            )
+            _agentic_ctx_apply(task=task, cfg=cfg, messages=messages,
+                               round_num=round_num)
+
             # ★ RENDER_CONTRACT Phase 3: explicit ROUND boundary. Emitted at the
             #   TOP of every round the model actually runs — INCLUDING a
             #   prose-only round (no tool calls) which previously had NO signal

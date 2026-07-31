@@ -26,9 +26,15 @@ Frozen behaviour (TASK-001 CP-001A IFG):
 
 Task-local state fields (CP-001A only establishes INACTIVE -> ACTIVE)::
 
-    _agenticContextState                'INACTIVE' | 'ACTIVE'
+    _agenticContextState                'INACTIVE' | 'ACTIVE' | 'DEGRADED'
     _agenticContextActivationReason     frozen reason code (see below)
     _agenticContextEstimatedInputTokens int | None
+
+CP-001B adds the terminal ``DEGRADED`` state: an archive failure, a
+snapshot/scope mismatch, a single-writer loss at apply, two CAS misses or
+an unclassified apply error degrade the feature for the rest of the task.
+``DEGRADED`` is NEVER left again — the activation short-circuit below
+guarantees no re-activation and no tool-list mutation.
 """
 
 from __future__ import annotations
@@ -54,6 +60,15 @@ _VALID_MODES = (MODE_OFF, MODE_AUTO, MODE_ON)
 
 STATE_INACTIVE = 'INACTIVE'
 STATE_ACTIVE = 'ACTIVE'
+STATE_DEGRADED = 'DEGRADED'
+
+# CP-001B terminal-degradation reason codes (owned by checkpoint.py's
+# apply path; frozen here with the state itself).
+DEGRADED_ARCHIVE_FAILED = 'ARCHIVE_FAILED'
+DEGRADED_SCOPE_MISMATCH = 'SCOPE_MISMATCH'
+DEGRADED_SINGLE_WRITER_LOST = 'SINGLE_WRITER_LOST'
+DEGRADED_CAS_EXHAUSTED = 'CAS_EXHAUSTED'
+DEGRADED_APPLY_ERROR = 'APPLY_ERROR'
 
 # Frozen reason codes.
 REASON_MODE_OFF = 'MODE_OFF'
@@ -82,6 +97,21 @@ def _set_state(task: dict, state: str, reason: str, estimated) -> None:
     task['_agenticContextState'] = state
     task['_agenticContextActivationReason'] = reason
     task['_agenticContextEstimatedInputTokens'] = estimated
+
+
+def mark_degraded(task: dict, reason: str) -> None:
+    """Enter the terminal DEGRADED state (CP-001B).
+
+    Drops any pending candidate and freezes the feature for the rest of
+    the task: the activation short-circuit never re-activates, and the
+    checkpoint handler rejects new calls with REJECTED(STATE_DEGRADED).
+    """
+    task['_agenticContextState'] = STATE_DEGRADED
+    task['_agenticContextDegradedReason'] = reason
+    task['_agenticContextCandidate'] = None
+    logger.warning('[AgenticContext] task=%s DEGRADED (%s) — checkpoint '
+                   'feature disabled for the rest of this task',
+                   (task.get('id') or '')[:8], reason)
 
 
 def _has_unclosed_tool_pair(messages) -> bool:
@@ -204,6 +234,11 @@ def maybe_activate_context_tools(*, task: dict, cfg, tool_list,
     max_tool_rounds)`` triple. Never raises; never mutates ``tool_list``
     or any caller-supplied tool object.
     """
+    if task.get('_agenticContextState') == STATE_DEGRADED:
+        # Terminal (CP-001B): the feature failed closed at apply time.
+        # Never re-activate, never touch the caller's triple.
+        return tool_list, has_real_tools, max_tool_rounds
+
     if task.get('_agenticContextState') == STATE_ACTIVE:
         # Idempotent — but a whole-turn retry may have rebuilt the base tool
         # list (and task['_tool_schema']) without the Context tools while the
@@ -281,7 +316,13 @@ __all__ = [
     'ACTIVATION_THRESHOLD_INPUT_TOKENS',
     'UNLIMITED_TOOL_ROUNDS',
     'MODE_OFF', 'MODE_AUTO', 'MODE_ON',
-    'STATE_INACTIVE', 'STATE_ACTIVE',
+    'STATE_INACTIVE', 'STATE_ACTIVE', 'STATE_DEGRADED',
+    'DEGRADED_APPLY_ERROR',
+    'DEGRADED_ARCHIVE_FAILED',
+    'DEGRADED_CAS_EXHAUSTED',
+    'DEGRADED_SCOPE_MISMATCH',
+    'DEGRADED_SINGLE_WRITER_LOST',
+    'mark_degraded',
     'maybe_activate_context_tools',
     'resolve_mode',
 ]
