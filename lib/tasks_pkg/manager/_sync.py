@@ -89,6 +89,7 @@ _TERMINAL_OWNED_FIELDS = (
     'model', 'provider_id', '_taskId',
     'fallbackModel', 'fallbackFrom', 'fallbackReason', 'fallbackKind',
     'apiRounds', 'modifiedFiles', 'modifiedFileList', 'cost',
+    'compactionUsage', 'compactionUsageCalls',
     '_memoryPrefetch', '_preferencesApplied', '_relatedConversations',
     '_preferencesLearned', '_gitSha',
     '_inboxInjects', '_peerInjects', '_userSteerInjects',
@@ -157,6 +158,85 @@ def _merge_terminal_fields(fresh_tail, terminal_msg):
         fresh_tail['segments'] = _merge_segments_preserving_translations(
             fresh_tail.get('segments'), terminal_msg.get('segments'))
     return fresh_tail
+
+
+def _graft_compaction_audit_fields(fresh_tail, terminal_msg):
+    """Copy only missing backend-owned compaction audit data to a fresh tail.
+
+    A frontend-won CAS must retain its longer content and thinking verbatim.
+    Unlike the normal terminal-field merge, this narrow graft deliberately
+    excludes both display fields and all other metadata; it exists solely to
+    keep the durable ``task_results`` and conversation-tail audit copies in
+    sync when the frontend wins the body race.
+    """
+    changed = False
+    for field in ('compactionUsage', 'compactionUsageCalls'):
+        if field in terminal_msg and fresh_tail.get(field) != terminal_msg[field]:
+            fresh_tail[field] = terminal_msg[field]
+            changed = True
+    return changed
+
+
+def _terminal_settings_merge(conv_id, committed_tail, task_id, db):
+    """Field-level merge of the terminal-owned settings keys AFTER the messages
+    write is COMMITTED (or a frontend-won body is CONFIRMED).
+
+    FINDING-CP001D-22/23: the historical terminal write assembled a FULL
+    settings blob from its pre-write snapshot and committed it inside the
+    messages CAS. Settings-only writers (``settings_store.set/update_
+    conversation_settings``) deliberately do NOT bump ``updated_at``/``rev``,
+    so that race never tripped the CAS: the stale snapshot silently overwrote
+    concurrent settings (uiTheme, frontendOnly, tool state, projectSummary,
+    autopilot, and every unknown concurrent key), and every non-empty
+    ``activeTaskId`` was unconditionally nulled — even one owned by a NEW task.
+
+    This helper re-merges ONLY the terminal-owned keys through the serialized
+    settings seam (per-``conv_id`` lock re-reads the freshest blob, so a
+    concurrent settings-only write that lands between our messages CAS and
+    this merge is never clobbered):
+      * ``activeTaskId`` is cleared ONLY when it still equals ``task_id``; a
+        missing, empty, or other-task id is left untouched;
+      * ``lastMsgRole`` / ``lastMsgTimestamp`` / ``lastFinishReason`` /
+        ``lastMsgError`` / ``lastMsgHasOutput`` derive from ``committed_tail``
+        — the message ACTUALLY committed by the messages CAS, or the CONFIRMED
+        frontend-won tail — never from an uncommitted stale assembly.
+    Fail-open: an exception is logged and never breaks the task.
+    """
+    try:
+        from lib.conversations.settings_store import update_conversation_settings
+
+        def _mutate(settings):
+            changed = False
+            if settings.get('activeTaskId') == task_id:
+                settings['activeTaskId'] = None
+                changed = True
+            _role = committed_tail.get('role')
+            _ts = committed_tail.get('timestamp')
+            _finish = committed_tail.get('finishReason')
+            _err = bool(committed_tail.get('error'))
+            _has_output = bool(
+                (committed_tail.get('content') or '')
+                or (committed_tail.get('thinking') or '')
+                or (committed_tail.get('toolRounds') or [])
+                or committed_tail.get('_igResults')
+            )
+            if (settings.get('lastMsgRole') != _role
+                    or settings.get('lastMsgTimestamp') != _ts
+                    or settings.get('lastFinishReason') != _finish
+                    or settings.get('lastMsgError') != _err
+                    or settings.get('lastMsgHasOutput') != _has_output):
+                settings['lastMsgRole'] = _role
+                settings['lastMsgTimestamp'] = _ts
+                settings['lastFinishReason'] = _finish
+                settings['lastMsgError'] = _err
+                settings['lastMsgHasOutput'] = _has_output
+                changed = True
+            return changed  # False → seam skips the UPDATE
+        update_conversation_settings(conv_id, _mutate, db=db)
+    except Exception as e:
+        logger.warning('[Task] Terminal settings merge failed for conv=%s '
+                       '(fail-open, settings preserved as-is): %s', conv_id, e,
+                       exc_info=True)
 
 
 def _maybe_refresh_project_summary(task):
@@ -325,40 +405,29 @@ def _reconcile_orphan_placeholder_on_settle(task):
         if not changed:
             return
 
-        # Clear the pinned activeTaskId (this task is done) in the same write.
-        settings_json = None
-        try:
-            s = json.loads(row[2] or '{}') if row[2] else {}
-            if s.get('activeTaskId'):
-                s['activeTaskId'] = None
-                settings_json = json.dumps(s, ensure_ascii=False)
-        except (json.JSONDecodeError, TypeError):
-            settings_json = None
-
+        # FINDING-CP001D-22/23: settings are NOT written inside this CAS — a
+        # settings-only writer never bumps rev, so a snapshot assembled here
+        # would silently clobber concurrent settings and clear any non-empty
+        # activeTaskId. After the CAS commits, _terminal_settings_merge
+        # re-merges only the terminal-owned keys through the settings seam.
         from lib.conversations import build_search_text
         search_text = build_search_text(cleaned)
         messages_json = json_dumps_pg(cleaned)
         now_ms = int(time.time() * 1000)
         # CAS guard: only write if no concurrent update landed since our SELECT.
-        if settings_json is not None:
-            cur = db.execute(
-                '''UPDATE conversations
-                   SET messages=?, msg_count=?, settings=?, search_text=?, updated_at=?
-                   WHERE id=? AND user_id=1 AND rev=?''',
-                (messages_json, len(cleaned), settings_json, search_text, now_ms,
-                 conv_id, _row_rev))
-        else:
-            cur = db.execute(
-                '''UPDATE conversations
-                   SET messages=?, msg_count=?, search_text=?, updated_at=?
-                   WHERE id=? AND user_id=1 AND rev=?''',
-                (messages_json, len(cleaned), search_text, now_ms,
-                 conv_id, _row_rev))
+        cur = db.execute(
+            '''UPDATE conversations
+               SET messages=?, msg_count=?, search_text=?, updated_at=?
+               WHERE id=? AND user_id=1 AND rev=?''',
+            (messages_json, len(cleaned), search_text, now_ms,
+             conv_id, _row_rev))
         db.commit()
         if (getattr(cur, 'rowcount', 0) or 0) <= 0:
             logger.debug('[SettleReconcile] conv=%s CAS miss — concurrent write won (safe)',
                          conv_id[:8])
             return
+        # Messages write committed — merge terminal settings keys now.
+        _terminal_settings_merge(conv_id, cleaned[-1], task['id'], db)
         try:
             from lib.conversations import update_conversation_fts
             update_conversation_fts(db, conv_id, search_text)
@@ -545,10 +614,10 @@ def _sync_result_to_conversation(task, meta):
         # W1 → rev). ``rev`` is the server-issued monotonic message-version the
         # conversations_rev_bump_trg trigger advances on EVERY genuine messages
         # change, so two writers that read the same row at the same millisecond
-        # no longer both pass the guard (the updated_at same-ms clobber). We
-        # still stamp ``updated_at`` in the SET clause (freshness/ordering) but
-        # it is NO LONGER the CAS token. ``row`` is a sqlite3.Row / psycopg
-        # DictRow — named access works for both backends.
+        # no longer both pass the guard. ``updated_at`` remains the companion
+        # token for settings-only writes, which intentionally do not bump rev.
+        # ``row`` is a sqlite3.Row / psycopg DictRow — named access works for
+        # both backends.
         _row_updated_at = row['updated_at']
         _row_rev = row['rev']
         try:
@@ -811,6 +880,15 @@ def _sync_result_to_conversation(task, meta):
                 last_msg['fallbackKind'] = meta['fallbackKind']
         if meta.get('apiRounds'):
             last_msg['apiRounds'] = meta['apiRounds']
+        # FINDING-CP001D-08: compaction aggregate + per-call provenance
+        # (already sanitized at the persist boundary) ride the terminal
+        # tail so the audit data survives reload/restart independently of
+        # task_results. Registered in _TERMINAL_OWNED_FIELDS so a
+        # CAS-miss regraft preserves them.
+        if meta.get('compactionUsage'):
+            last_msg['compactionUsage'] = meta['compactionUsage']
+        if meta.get('compactionUsageCalls'):
+            last_msg['compactionUsageCalls'] = meta['compactionUsageCalls']
         if meta.get('modifiedFiles'):
             last_msg['modifiedFiles'] = meta['modifiedFiles']
         if meta.get('modifiedFileList'):
@@ -880,51 +958,19 @@ def _sync_result_to_conversation(task, meta):
         messages_json = json_dumps_pg(messages)
         now_ms = int(time.time() * 1000)
 
-        # ── Also clear activeTaskId from settings so subsequent reloads
-        #    don't re-trigger Case B recovery for an already-synced task ──
-        settings_row = db.execute(
-            'SELECT settings FROM conversations WHERE id=? AND user_id=1',
-            (conv_id,)
-        ).fetchone()
-        settings_json = None
-        if settings_row:
-            try:
-                s = json.loads(settings_row[0] or '{}')
-                changed = False
-                if s.get('activeTaskId'):
-                    s['activeTaskId'] = None
-                    changed = True
-                # ★ Update lastMsgRole/lastMsgTimestamp so metadata shells
-                # reflect the new last message (assistant, not user) for Case E
-                if messages:
-                    lm = messages[-1]
-                    # Raw settled-turn facts for the sidebar's stripped-messages
-                    # path (classification stays frontend-side). Recompute every
-                    # sync so a re-run overwrites a prior interrupted verdict.
-                    _lfr = lm.get('finishReason')
-                    _lerr = bool(lm.get('error'))
-                    _lout = bool((lm.get('content') or '') or (lm.get('thinking') or '')
-                                 or (lm.get('toolRounds') or []) or lm.get('_igResults'))
-                    if (s.get('lastMsgRole') != lm.get('role')
-                            or s.get('lastMsgTimestamp') != lm.get('timestamp')
-                            or s.get('lastFinishReason') != _lfr
-                            or s.get('lastMsgError') != _lerr
-                            or s.get('lastMsgHasOutput') != _lout):
-                        s['lastMsgRole'] = lm.get('role')
-                        s['lastMsgTimestamp'] = lm.get('timestamp')
-                        s['lastFinishReason'] = _lfr
-                        s['lastMsgError'] = _lerr
-                        s['lastMsgHasOutput'] = _lout
-                        changed = True
-                if changed:
-                    settings_json = json.dumps(s, ensure_ascii=False)
-            except (json.JSONDecodeError, TypeError) as e:
-                logger.warning('[Task] Failed to parse/clear activeTaskId from settings for conv=%s: %s', conv_id, e, exc_info=True)
+        # ── Settings are NOT written inside the messages CAS ───────────────
+        # FINDING-CP001D-22/23: settings-only writers (the serialized
+        # settings_store seam) deliberately do NOT bump updated_at/rev, so a
+        # settings snapshot assembled here could never be invalidated by the
+        # CAS guard — it would silently clobber concurrent settings and clear
+        # any non-empty activeTaskId. After the messages CAS commits (or a
+        # frontend-won body is confirmed), _terminal_settings_merge re-merges
+        # only the terminal-owned keys through that same seam instead.
 
         # ── Optimistic lock: only update if no concurrent write occurred ──
-        # Use updated_at as CAS guard to prevent overwriting a fresher
-        # frontend sync.  If the row was updated since our SELECT, our
-        # read-modify-write would clobber the frontend's data.
+        # The rev + updated_at pair prevents overwriting a fresher message or
+        # settings sync. If either token changed since our SELECT, re-read the
+        # row before trying again.
         # ── Also update search_text for fast conversation search ──
         from lib.conversations import build_search_text
         # ── Bounded CAS-retry on the terminal write ──────────────────────────
@@ -943,29 +989,31 @@ def _sync_result_to_conversation(task, meta):
         #     retry helper masks rowcount, and we need it to detect CAS-miss.
         MAX_TERMINAL_CAS = 3
         _cas_succeeded = False
+        # Exhausted-CAS log grading: _frontend_won tracks whether the fresh row
+        # was CONFIRMED to hold a longer (frontend-won) body; _settings_merged
+        # tracks whether the settings merge actually ran against a committed or
+        # confirmed tail. Distinct flags keep the final log accurate on every
+        # exhaustion path (flaky-network vs audit-graft vs merged-frontend-won).
+        _frontend_won = False
+        _settings_merged = False
         search_text = build_search_text(messages)
         for _cas_attempt in range(MAX_TERMINAL_CAS):
             messages_json = json_dumps_pg(messages)
             search_text = build_search_text(messages)
             now_ms = int(time.time() * 1000)
-            # CAS on rev (NOT updated_at): the trigger bumps rev, so a concurrent
-            # translate/checkpoint write between our SELECT and this UPDATE
-            # advances rev and we MISS here (re-read below) instead of silently
-            # clobbering it. ``rev`` NEVER appears in SET — the trigger owns it.
-            if settings_json:
-                cur = db.execute(
-                    '''UPDATE conversations
-                       SET messages=?, updated_at=?, msg_count=?, settings=?, search_text=?
-                       WHERE id=? AND user_id=1 AND rev=?''',
-                    (messages_json, now_ms, len(messages), settings_json, search_text, conv_id, _row_rev)
-                )
-            else:
-                cur = db.execute(
-                    '''UPDATE conversations
-                       SET messages=?, updated_at=?, msg_count=?, search_text=?
-                       WHERE id=? AND user_id=1 AND rev=?''',
-                    (messages_json, now_ms, len(messages), search_text, conv_id, _row_rev)
-                )
+            # CAS on rev + updated_at: rev catches every messages write even when
+            # two writes land in the same millisecond, while updated_at catches a
+            # concurrent sync that advances the companion token. Neither token
+            # appears in SET — the trigger/application owns them. Settings are
+            # deliberately NOT in SET (FINDING-CP001D-22): a settings-only write
+            # must never be overwritten by this snapshot-free messages CAS.
+            cur = db.execute(
+                '''UPDATE conversations
+                   SET messages=?, updated_at=?, msg_count=?, search_text=?
+                   WHERE id=? AND user_id=1 AND rev=? AND updated_at=?''',
+                (messages_json, now_ms, len(messages), search_text,
+                 conv_id, _row_rev, _row_updated_at)
+            )
             db.commit()
             _cas_succeeded = (getattr(cur, 'rowcount', 0) or 0) > 0
             if _cas_succeeded:
@@ -992,7 +1040,28 @@ def _sync_result_to_conversation(task, meta):
                     and len(_fresh_tail.get('thinking') or '') >= new_thinking_len):
                 # Genuine frontend win landed between our read and our write:
                 # a fuller answer is already persisted. Do NOT shrink it — the
-                # historical "safe skip", now proven rather than assumed.
+                # historical "safe skip", now proven rather than assumed. The
+                # frontend cannot author the backend's compaction audit ledger,
+                # however, so retry only when those two durable audit fields are
+                # absent or stale; this never copies the shorter body back.
+                if _graft_compaction_audit_fields(_fresh_tail, last_msg):
+                    messages = _fresh_messages
+                    last_msg = _fresh_tail
+                    _row_updated_at = _fresh_updated_at
+                    _row_rev = _fresh_rev
+                    _frontend_won = True
+                    logger.info('%s conv=%s terminal CAS miss %d/%d — fresh row '
+                                'holds >= our content; preserving body and grafting '
+                                'compaction audit fields',
+                                pfx, conv_id, _cas_attempt + 1, MAX_TERMINAL_CAS)
+                    continue
+                # Confirmed frontend-won without audit graft: never shrink, and
+                # re-merge the terminal settings against the CONFIRMED fresh
+                # tail (FINDING-CP001D-22/23) — the committed messages are the
+                # only valid lastMsg* source here.
+                _terminal_settings_merge(conv_id, _fresh_tail, task['id'], db)
+                _frontend_won = True
+                _settings_merged = True
                 logger.info('%s conv=%s terminal CAS miss %d/%d — fresh row holds '
                             '>= our content (frontend genuinely won); not shrinking',
                             pfx, conv_id, _cas_attempt + 1, MAX_TERMINAL_CAS)
@@ -1034,11 +1103,32 @@ def _sync_result_to_conversation(task, meta):
             # the task ledger so done-event, task_results and the Langfuse
             # adapter reuse the SAME snapshot — no second pricing ever.
             _reflow_committed_costs(task, last_msg)
+            # FINDING-CP001D-22/23: NOW that the messages write is committed,
+            # merge the terminal-owned settings keys field-by-field through
+            # the serialized settings seam (messages[-1] is the tail actually
+            # committed — the frontend-won graft path replaced it above).
+            _terminal_settings_merge(conv_id, messages[-1], task['id'], db)
         if not _cas_succeeded:
-            logger.info('%s conv=%s Optimistic lock missed — row was updated concurrently '
-                       '(expected_updated_at=%s). '
-                       'Frontend likely synced first; backend sync skipped (safe).',
-                       pfx, conv_id, _row_updated_at)
+            if _settings_merged:
+                logger.info('%s conv=%s Optimistic lock missed — a longer '
+                            'frontend-won body was preserved; terminal settings '
+                            'were merged against that confirmed tail',
+                            pfx, conv_id)
+            elif _frontend_won:
+                logger.warning('%s conv=%s Optimistic lock missed after %d '
+                               'attempts — a longer frontend-won body IS preserved '
+                               'in the conversation, but the compaction-audit graft '
+                               'and the terminal settings merge were NOT committed '
+                               'by this writer',
+                               pfx, conv_id, MAX_TERMINAL_CAS)
+            else:
+                logger.warning('%s conv=%s Optimistic lock missed after %d '
+                               'attempts (expected_updated_at=%s) — terminal body '
+                               'NOT persisted by this writer; the final answer '
+                               'survives only in task_results unless the frontend '
+                               'synced it separately; terminal settings merge '
+                               'skipped (no committed tail to derive lastMsg* from)',
+                               pfx, conv_id, MAX_TERMINAL_CAS, _row_updated_at)
         else:
             logger.info('%s conv=%s ✅ Synced result to conversation — content=%dchars thinking=%dchars '
                         'msgs=%d (was: content=%d thinking=%d)',
@@ -1484,5 +1574,3 @@ def _sync_partial_to_conversation(task):
     if last_err is not None:
         logger.debug('[Checkpoint] conv=%s gave up after %d attempts: %s',
                      conv_id, MAX_CAS, last_err)
-
-

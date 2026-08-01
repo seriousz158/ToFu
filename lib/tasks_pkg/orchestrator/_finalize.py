@@ -579,6 +579,42 @@ def _stamp_done_event_costs(done_evt, task) -> None:
             _rd['cost'] = _rc
 
 
+def _fold_compaction_usage_into_task(task: dict) -> tuple:
+    """FINDING-CP001D-08: drain the per-conv compaction accumulator
+    (aggregate + per-call provenance) into the task.
+
+    - aggregate folds into ``task['usage']`` exactly once (the ledger is
+      drained, so a second call is a no-op and can never double-fold);
+    - the aggregate is exposed as ``task['compactionUsage']``;
+    - the sanitized per-call ledger is exposed as
+      ``task['compactionUsageCalls']``;
+    - the log prints ONLY n_calls + aggregate numbers — never the
+      per-call list, identities, models/providers or raw _dispatch.
+
+    Returns ``(aggregate, calls)`` (both empty when there was nothing).
+    """
+    from lib.tasks_pkg.compaction._compaction_usage import (
+        pop_compaction_usage_with_calls)
+    _comp_usage, _calls = pop_compaction_usage_with_calls(
+        task.get('convId', ''))
+    if _comp_usage:
+        task['compactionUsage'] = _comp_usage
+        task['compactionUsageCalls'] = _calls
+        _u = task['usage'] or {}
+        for _k, _v in _comp_usage.items():
+            if _k == 'n_calls':
+                continue
+            if isinstance(_v, (int, float)) and isinstance(_u.get(_k), (int, float)):
+                _u[_k] = _u[_k] + _v
+            elif isinstance(_v, (int, float)) and _k not in _u:
+                _u[_k] = _v
+        task['usage'] = _u
+        logger.info('[Usage] conv=%s folded compaction usage (%d calls) into total: %s',
+                    (task.get('convId') or '')[:8], _comp_usage.get('n_calls', 0),
+                    {k: v for k, v in _comp_usage.items() if k != 'n_calls'})
+    return _comp_usage, _calls
+
+
 def _finalize_and_emit_done(task: dict[str, Any], *, model: str, preset: str, thinking_depth: str | None, cfg: dict[str, Any],
                             last_finish_reason, last_usage, accumulated_usage, api_rounds,
                             tool_call_happened, messages, original_messages,
@@ -727,22 +763,7 @@ def _finalize_and_emit_done(task: dict[str, Any], *, model: str, preset: str, th
     # strategies. Drain the per-conv accumulator and add it in, while also
     # exposing it separately so a cost breakdown can show compaction overhead.
     try:
-        from lib.tasks_pkg.compaction._compaction_usage import pop_compaction_usage
-        _comp_usage = pop_compaction_usage(task.get('convId', ''))
-        if _comp_usage:
-            task['compactionUsage'] = _comp_usage
-            _u = task['usage'] or {}
-            for _k, _v in _comp_usage.items():
-                if _k == 'n_calls':
-                    continue
-                if isinstance(_v, (int, float)) and isinstance(_u.get(_k), (int, float)):
-                    _u[_k] = _u[_k] + _v
-                elif isinstance(_v, (int, float)) and _k not in _u:
-                    _u[_k] = _v
-            task['usage'] = _u
-            logger.info('[Usage] conv=%s folded compaction usage (%d calls) into total: %s',
-                        (task.get('convId') or '')[:8], _comp_usage.get('n_calls', 0),
-                        {k: v for k, v in _comp_usage.items() if k != 'n_calls'})
+        _fold_compaction_usage_into_task(task)
     except Exception as _cu_e:
         logger.debug('[Usage] compaction-usage fold failed: %s', _cu_e)
 

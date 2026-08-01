@@ -39,6 +39,7 @@ that reverts the trim and proves the assertion flips to failure.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -61,16 +62,31 @@ def _big_wire_fp():
     return [f'msg{i}:field:hashvalue{i:08d}' for i in range(4000)]
 
 
+def _full_dispatch():
+    """Realistic dispatch metadata: only served identity is durable."""
+    return {
+        'model': 'gpt-4o-mini',
+        'provider_id': 'openai',
+        'key': 'key-secret',
+        'key_tail': '1234',
+        'latency_ms': 17,
+        'attempt': 2,
+        '429_retries': 1,
+        'unexpected': 'CANARY_UNKNOWN_DISPATCH',
+    }
+
+
 def _fat_task():
     """A task shaped like the real fat conversations: apiRounds with giant
     usage._wire_fp, a DONE run_command round with a huge _partialOutput, and a
     still-running round whose buffer must be KEPT."""
     return {
-        'usage': {'prompt_tokens': 10, 'trace_id': 't', '_wire_fp': _big_wire_fp(),
-                  '_wire_static': 'abc'},
+        'usage': {'prompt_tokens': 10, 'trace_id': 't', '_dispatch': _full_dispatch(),
+                  '_wire_fp': _big_wire_fp(), '_wire_static': 'abc'},
         'apiRounds': [
             {'round': 1, 'model': 'm', 'tag': 'R1',
-             'usage': {'prompt_tokens': 5, 'trace_id': 't1', '_dispatch': {'k': 1},
+             'usage': {'prompt_tokens': 5, 'trace_id': 't1',
+                       '_dispatch': _full_dispatch(),
                        '_wire_fp': _big_wire_fp(), '_wire_static': 'x'}},
             {'round': 2, 'model': 'm', 'tag': 'R2',
              'usage': {'prompt_tokens': 5, 'trace_id': 't2'}},
@@ -118,22 +134,30 @@ def test_server_merge_tool_rounds_neuter():
         'real _merge_tool_rounds trimming it is the load-bearing change.')
 
 
-def test_server_build_result_meta_strips_wire_fp():
+def test_server_build_result_meta_strips_wire_fp_and_dispatch_secrets():
     """build_result_meta strips usage._wire_fp from the final usage AND every
     apiRounds[].usage, while keeping the fields render paths actually read."""
     import lib.tasks_pkg.manager as M
     task = _fat_task()
-    task.update({'id': 'task1234', 'finishReason': 'stop', 'model': 'm'})
+    task.update({'id': 'task-safe-dispatch', 'finishReason': 'stop', 'model': 'm'})
     meta = M.build_result_meta(task)
     assert '_wire_fp' not in meta['usage'] and '_wire_static' not in meta['usage'], (
         'regression: build_result_meta persisted usage._wire_fp (226 KB/round '
         'diagnostic that no render path reads).')
     assert meta['usage']['trace_id'] == 't', 'must keep render-read fields (trace_id).'
+    assert meta['usage'].get('_dispatch') == {
+        'model': 'gpt-4o-mini', 'provider_id': 'openai'}
     for r in meta['apiRounds']:
         assert '_wire_fp' not in r['usage'], 'apiRounds[].usage._wire_fp must be stripped.'
-    # _dispatch is read by finish_info.js — must survive.
-    assert meta['apiRounds'][0]['usage'].get('_dispatch') == {'k': 1}, (
-        'must keep usage._dispatch (read by finish_info.js).')
+        assert r['usage'].get('_dispatch', {}) in ({}, {
+            'model': 'gpt-4o-mini', 'provider_id': 'openai'})
+    assert meta['apiRounds'][0]['usage'].get('_dispatch') == {
+        'model': 'gpt-4o-mini', 'provider_id': 'openai'}, (
+        'only the actual served model/provider identity is durable.')
+    blob = json.dumps(meta)
+    for forbidden in ('key-secret', '1234', 'latency_ms', 'attempt',
+                      '429_retries', 'CANARY_UNKNOWN_DISPATCH'):
+        assert forbidden not in blob, forbidden
 
 
 def test_server_build_result_meta_neuter():
@@ -154,6 +178,32 @@ def test_server_sanitizers_are_free_when_nothing_to_strip():
     import lib.tasks_pkg.manager as M
     clean = {'prompt_tokens': 5, 'trace_id': 't'}
     assert M._sanitize_usage_for_persist(clean) is clean
+
+
+def test_server_dispatch_sanitizer_rejects_non_string_identity_values():
+    """FINDING-CP001D-15: only non-empty string identities may survive
+    persistence. Invalid nested/scalar types and every unknown field must be
+    deleted rather than copied from an untrusted dispatch structure."""
+    import lib.tasks_pkg.manager as M
+
+    invalid_dispatches = (
+        {'model': {'credential': 'CANARY_MODEL_OBJECT'},
+         'provider_id': ['CANARY_PROVIDER_LIST'],
+         'key': 'key-secret', 'unknown': 'CANARY_UNKNOWN_DISPATCH'},
+        {'model': True, 'provider_id': 17},
+        {'model': 1.5, 'provider_id': ''},
+    )
+    for dispatch in invalid_dispatches:
+        out = M._sanitize_usage_for_persist({
+            'prompt_tokens': 7,
+            '_dispatch': dispatch,
+        })
+        assert out['prompt_tokens'] == 7
+        assert out['_dispatch'] == {}
+        blob = json.dumps(out)
+        for forbidden in ('CANARY_MODEL_OBJECT', 'CANARY_PROVIDER_LIST',
+                          'key-secret', 'CANARY_UNKNOWN_DISPATCH'):
+            assert forbidden not in blob, forbidden
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -351,10 +401,12 @@ def _fat_messages():
         {'role': 'user', 'content': 'hi'},
         {
             'role': 'assistant', 'content': 'done',
-            'usage': {'prompt_tokens': 10, 'trace_id': 't', '_wire_fp': _big_wire_fp()},
+            'usage': {'prompt_tokens': 10, 'trace_id': 't', '_dispatch': _full_dispatch(),
+                      '_wire_fp': _big_wire_fp()},
             'apiRounds': [
                 {'round': 1, 'usage': {'prompt_tokens': 5, 'trace_id': 't1',
-                                       '_dispatch': {'k': 1}, '_wire_fp': _big_wire_fp()}},
+                                       '_dispatch': _full_dispatch(),
+                                       '_wire_fp': _big_wire_fp()}},
             ],
             '_liveLastRoundUsage': {'tokensIn': 5, 'usage': {'prompt_tokens': 5, '_wire_fp': _big_wire_fp()}},
             'toolRounds': [
@@ -368,7 +420,7 @@ def _fat_messages():
     ]
 
 
-def test_migration_trim_messages_shrinks_and_preserves_content():
+def test_migration_trim_messages_shrinks_and_preserves_safe_dispatch_identity():
     """trim_messages drops every _wire_fp nest + the done-round _partialOutput,
     while preserving the message structure and the render-read fields."""
     import json
@@ -382,8 +434,15 @@ def test_migration_trim_messages_shrinks_and_preserves_content():
     assert len(out) == len(msgs)
     asst = out[1]
     assert '_wire_fp' not in asst['usage'] and asst['usage']['trace_id'] == 't'
+    assert asst['usage'].get('_dispatch') == {
+        'model': 'gpt-4o-mini', 'provider_id': 'openai'}
     assert '_wire_fp' not in asst['apiRounds'][0]['usage']
-    assert asst['apiRounds'][0]['usage'].get('_dispatch') == {'k': 1}, 'keep _dispatch'
+    assert asst['apiRounds'][0]['usage'].get('_dispatch') == {
+        'model': 'gpt-4o-mini', 'provider_id': 'openai'}
+    blob = json.dumps(out)
+    for forbidden in ('key-secret', '1234', 'latency_ms', 'attempt',
+                      '429_retries', 'CANARY_UNKNOWN_DISPATCH'):
+        assert forbidden not in blob, forbidden
     assert '_wire_fp' not in asst['_liveLastRoundUsage']['usage']
     assert asst['_liveLastRoundUsage']['tokensIn'] == 5, 'keep tokensIn'
     assert '_partialOutput' not in asst['toolRounds'][0], 'done-round buffer dropped'

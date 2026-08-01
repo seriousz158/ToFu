@@ -12,11 +12,141 @@ Dependency direction: imports the leaf helpers from ``._replan`` and
 ``._translate`` — no cycle (those modules do not import ``._run``).
 """
 
+import copy
 import time
 
 from lib.log import audit_log, get_logger, log_context
 
 logger = get_logger(__name__)
+
+
+_COMPACTION_USAGE_KEYS = (
+    'n_calls',
+    'prompt_tokens', 'completion_tokens', 'total_tokens',
+    'input_tokens', 'output_tokens',
+    'cache_read_tokens', 'cache_write_tokens', 'cached_tokens',
+)
+
+
+def _subturn_ledger_baseline(task):
+    """Return object identities before one endpoint-managed child turn.
+
+    ``_run_single_turn`` replaces these task fields for each child turn.  A
+    child with no rounds or compaction must not cause the prior child ledger to
+    be captured twice, so callers compare the post-turn objects to this tuple.
+    """
+    return (
+        task.get('apiRounds'),
+        task.get('compactionUsage'),
+        task.get('compactionUsageCalls'),
+    )
+
+
+def _capture_subturn_ledger(task, ledger, baseline):
+    """Append one completed child turn's audit ledger to the endpoint ledger.
+
+    Endpoint planner, worker, and critic turns share one task dict, while the
+    inner finalizer intentionally exposes only the current child turn.  This
+    outer boundary is therefore the only place that can retain every child
+    generation and compaction call before the next child replaces them.
+    """
+    previous_rounds, previous_compaction, previous_calls = baseline
+    rounds = task.get('apiRounds')
+    if isinstance(rounds, list) and rounds is not previous_rounds:
+        # Child turns replace the outer list rather than mutate old rounds.
+        # The sanitizer creates only the copies needed to remove transient wire
+        # diagnostics; another deep copy could double a large in-flight
+        # ``usage._wire_fp`` payload for every endpoint child.
+        ledger['api_rounds'].extend(_sanitize_endpoint_api_rounds(rounds))
+
+    compaction = task.get('compactionUsage')
+    if isinstance(compaction, dict) and compaction is not previous_compaction:
+        for key in _COMPACTION_USAGE_KEYS:
+            value = compaction.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                ledger['compaction_usage'][key] = (
+                    ledger['compaction_usage'].get(key, 0) + value)
+
+    calls = task.get('compactionUsageCalls')
+    if isinstance(calls, list) and calls is not previous_calls:
+        for call in calls:
+            if not isinstance(call, dict):
+                continue
+            rebased = copy.deepcopy(call)
+            seq = len(ledger['compaction_calls']) + 1
+            rebased['seq'] = seq
+            rebased['provenance'] = {
+                'source': 'compaction_usage',
+                'identity': f'compaction-{seq}',
+            }
+            ledger['compaction_calls'].append(rebased)
+
+
+def _restore_endpoint_ledger(task, ledger):
+    """Install the accumulated endpoint ledger before a terminal persist."""
+    if ledger['api_rounds']:
+        task['apiRounds'] = ledger['api_rounds']
+    if ledger['compaction_usage']:
+        task['compactionUsage'] = ledger['compaction_usage']
+    if ledger['compaction_calls']:
+        task['compactionUsageCalls'] = ledger['compaction_calls']
+
+
+def _sanitize_endpoint_usage(usage):
+    """Apply the durable usage allowlist before endpoint output crosses a boundary."""
+    from lib.tasks_pkg.manager._persist import _sanitize_usage_for_persist
+    return _sanitize_usage_for_persist(usage)
+
+
+def _sanitize_endpoint_api_rounds(rounds):
+    """Keep endpoint's in-memory terminal rounds safe for events and persistence."""
+    from lib.tasks_pkg.manager._persist import _sanitize_api_rounds_for_persist
+    return _sanitize_api_rounds_for_persist(rounds)
+
+
+def _stamp_endpoint_costs(done_evt, task):
+    """Reuse the sole ToFu cost authority for endpoint-managed terminal work."""
+    try:
+        from lib.tasks_pkg.orchestrator._finalize import _stamp_done_event_costs
+        _stamp_done_event_costs(done_evt, task)
+    except Exception as e:
+        logger.warning('[Cost] endpoint done-event stamp failed (non-fatal): %s', e)
+
+
+def _sync_endpoint_terminal_audit(task):
+    """Persist the sanitized compaction ledger on the endpoint conversation tail.
+
+    ``persist_task_result`` deliberately skips normal single-turn sync for
+    endpoint work. The final endpoint turn was already written before the
+    outer ledger was restored, so graft only these backend-owned audit fields
+    and resync the same endpoint turn list.
+    """
+    endpoint_turns = task.get('_endpoint_turns')
+    if not isinstance(endpoint_turns, list) or not endpoint_turns:
+        return
+    tail = endpoint_turns[-1]
+    if not isinstance(tail, dict):
+        return
+    try:
+        from lib.tasks_pkg.manager._persist import (
+            _sanitize_compaction_calls_for_persist,
+            _sanitize_compaction_usage_for_persist,
+        )
+        aggregate = _sanitize_compaction_usage_for_persist(
+            task.get('compactionUsage'))
+        calls = _sanitize_compaction_calls_for_persist(
+            task.get('compactionUsageCalls'))
+        if not aggregate and not calls:
+            return
+        if aggregate:
+            tail['compactionUsage'] = aggregate
+        if calls:
+            tail['compactionUsageCalls'] = calls
+        _store_endpoint_turns_on_task(task, endpoint_turns)
+        _sync_endpoint_turns_to_conversation(task, endpoint_turns)
+    except Exception as e:
+        logger.warning('[Endpoint] terminal audit sync failed (non-fatal) task=%s: %s',
+                       task.get('id', '?')[:8], e)
 
 from lib.tasks_pkg.endpoint_review import (
     _accumulate_usage,
@@ -79,6 +209,11 @@ def run_endpoint_task(task):
     fallback_reason = None
     fallback_kind = None
     endpoint_turns = []      # accumulated endpoint turn messages for DB persistence
+    endpoint_ledger = {
+        'api_rounds': [],
+        'compaction_usage': {},
+        'compaction_calls': [],
+    }
 
     logger.info('[Endpoint] Starting endpoint task %s — planner → worker → critic loop',
                 tid)
@@ -102,8 +237,11 @@ def run_endpoint_task(task):
         # Per-phase retry counter starts fresh for the Planner turn (PR3b).
         task['_premature_retry_count_phase'] = 0
 
+        _ledger_baseline = _subturn_ledger_baseline(task)
         planner_result = _run_planner_turn(task, messages)
-        _accumulate_usage(total_usage, planner_result.get('usage', {}))
+        _capture_subturn_ledger(task, endpoint_ledger, _ledger_baseline)
+        planner_usage = _sanitize_endpoint_usage(planner_result.get('usage', {}))
+        _accumulate_usage(total_usage, planner_usage)
 
         # Capture fallback info
         if planner_result.get('fallbackModel'):
@@ -136,8 +274,8 @@ def run_endpoint_task(task):
             '_isEndpointPlanner': True,
             '_epPlannerIteration': planner_iteration_counter,
         }
-        if planner_result.get('usage'):
-            planner_turn_msg['usage'] = planner_result['usage']
+        if planner_usage:
+            planner_turn_msg['usage'] = planner_usage
         endpoint_turns.append(planner_turn_msg)
 
         # ── Emit planner done event ──
@@ -145,7 +283,7 @@ def run_endpoint_task(task):
             EventType.ENDPOINT_PLANNER_DONE,
             content=planner_content,
             thinking=planner_result.get('thinking', ''),
-            usage=planner_result.get('usage', {}),
+            usage=planner_usage,
         ))
 
         # ── Sync to DB after planner ──
@@ -251,10 +389,12 @@ def run_endpoint_task(task):
             # Per-phase retry counter resets at each Worker phase boundary.
             task['_premature_retry_count_phase'] = 0
 
+            _ledger_baseline = _subturn_ledger_baseline(task)
             turn_result = _run_single_turn(task, messages_override=messages)
+            _capture_subturn_ledger(task, endpoint_ledger, _ledger_baseline)
 
             turn_content  = turn_result.get('content', '')
-            turn_usage    = turn_result.get('usage', {})
+            turn_usage    = _sanitize_endpoint_usage(turn_result.get('usage', {}))
             turn_messages = turn_result.get('messages', messages)
             turn_error    = turn_result.get('error')
 
@@ -316,8 +456,8 @@ def run_endpoint_task(task):
                 '_epStateChangingCount': turn_state_changing,
                 '_epExploratoryCount': turn_exploratory,
             }
-            if turn_result.get('usage'):
-                worker_turn_msg['usage'] = turn_result['usage']
+            if turn_usage:
+                worker_turn_msg['usage'] = turn_usage
             endpoint_turns.append(worker_turn_msg)
 
             # ── Sync to DB after worker turn ──
@@ -426,6 +566,7 @@ def run_endpoint_task(task):
             # Per-phase retry counter resets for the Critic turn.
             task['_premature_retry_count_phase'] = 0
 
+            _ledger_baseline = _subturn_ledger_baseline(task)
             critic_result = _run_critic_turn(
                 task,
                 original_messages=original_messages,
@@ -437,8 +578,12 @@ def run_endpoint_task(task):
                 cumulative_state_changing=
                     cumulative_state_changing - turn_state_changing,
             )
+            _capture_subturn_ledger(task, endpoint_ledger, _ledger_baseline)
 
-            _accumulate_usage(total_usage, critic_result.get('usage', {}))
+            _accumulate_usage(
+                total_usage,
+                _sanitize_endpoint_usage(critic_result.get('usage', {})),
+            )
 
             feedback    = critic_result['feedback']
             next_phase  = critic_result.get('next_phase',
@@ -551,11 +696,15 @@ def run_endpoint_task(task):
                 # Per-phase retry counter resets for the replan Planner turn.
                 task['_premature_retry_count_phase'] = 0
                 with log_context('endpoint_replan', logger=logger):
+                    _ledger_baseline = _subturn_ledger_baseline(task)
                     replan_result = _run_planner_turn(
                         task, replan_input,
                         planner_tag=f'replan-{replan_count}',
                     )
-                _accumulate_usage(total_usage, replan_result.get('usage', {}))
+                _capture_subturn_ledger(task, endpoint_ledger, _ledger_baseline)
+                replan_usage = _sanitize_endpoint_usage(
+                    replan_result.get('usage', {}))
+                _accumulate_usage(total_usage, replan_usage)
 
                 new_plan = replan_result.get('content', '')
                 replan_error = replan_result.get('error')
@@ -618,15 +767,15 @@ def run_endpoint_task(task):
                         '_isEndpointPlanner': True,
                         '_epPlannerIteration': planner_iteration_counter,
                     }
-                    if replan_result.get('usage'):
-                        new_planner_turn_msg['usage'] = replan_result['usage']
+                    if replan_usage:
+                        new_planner_turn_msg['usage'] = replan_usage
                     endpoint_turns.append(new_planner_turn_msg)
 
                     append_event(task, build_event(
                         EventType.ENDPOINT_PLANNER_DONE,
                         content=new_plan,
                         thinking=replan_result.get('thinking', ''),
-                        usage=replan_result.get('usage', {}),
+                        usage=replan_usage,
                         plannerIteration=planner_iteration_counter,
                     ))
 
@@ -719,6 +868,7 @@ def run_endpoint_task(task):
         # ══════════════════════════════════════
         #  Finalize
         # ══════════════════════════════════════
+        _restore_endpoint_ledger(task, endpoint_ledger)
         _finalize(task, accumulated_content, total_usage, iteration,
                   stop_reason, fallback_model, fallback_from,
                   replan_count=replan_count,
@@ -726,6 +876,7 @@ def run_endpoint_task(task):
 
     except _EarlyExit as _e_audit:
         logger.debug('[endpoint] run_endpoint_task caught %s: %s', type(_e_audit).__name__, _e_audit)
+        _restore_endpoint_ledger(task, endpoint_ledger)
         _finalize(task, accumulated_content, total_usage, 0,
                   stop_reason, fallback_model, fallback_from,
                   replan_count=0,
@@ -739,6 +890,7 @@ def run_endpoint_task(task):
             e, model=task.get('model', '') or task.get('config', {}).get('model', ''),
             context='endpoint-fatal', source='endpoint',
         )
+        _restore_endpoint_ledger(task, endpoint_ledger)
         task['error'] = envelope
         task['status'] = 'error'
         task['finishReason'] = 'error'
@@ -747,6 +899,10 @@ def run_endpoint_task(task):
         err_done = build_event(EventType.DONE, error=envelope, finishReason='error')
         if task.get('preset'): err_done['preset'] = task['preset']
         if task.get('model'):  err_done['model']  = task['model']
+        if task.get('apiRounds'):
+            err_done['apiRounds'] = task['apiRounds']
+        _stamp_endpoint_costs(err_done, task)
+        _sync_endpoint_terminal_audit(task)
         append_event(task, err_done)
         persist_task_result(task)
         # Even on error, any completed endpoint turns (e.g. planner + a
@@ -849,6 +1005,8 @@ def _finalize(task, accumulated_content, total_usage, iteration,
         if fallback_kind:
             done_evt['fallbackKind'] = fallback_kind
             task['_fallback_kind'] = fallback_kind
+    _stamp_endpoint_costs(done_evt, task)
+    _sync_endpoint_terminal_audit(task)
     append_event(task, done_evt)
     persist_task_result(task)
 

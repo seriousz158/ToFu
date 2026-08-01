@@ -19,6 +19,7 @@ import json
 from lib.database import DOMAIN_CHAT, get_thread_db
 from lib.error_envelope import to_json as _err_to_json
 from lib.log import get_logger
+from lib.tasks_pkg.compaction._compaction_usage import _NUMERIC_KEYS
 
 logger = get_logger(__name__)
 
@@ -181,6 +182,16 @@ def build_result_meta(task):
     if task.get('provider_id'): meta['provider_id'] = task['provider_id']
     if task.get('thinkingDepth'): meta['thinkingDepth'] = task['thinkingDepth']
     if task.get('apiRounds'): meta['apiRounds'] = _sanitize_api_rounds_for_persist(task['apiRounds'])
+    if task.get('compactionUsage'):
+        _comp_agg = _sanitize_compaction_usage_for_persist(
+            task['compactionUsage'])
+        if _comp_agg:
+            meta['compactionUsage'] = _comp_agg
+    if task.get('compactionUsageCalls'):
+        _comp_calls = _sanitize_compaction_calls_for_persist(
+            task['compactionUsageCalls'])
+        if _comp_calls:
+            meta['compactionUsageCalls'] = _comp_calls
     if task.get('modifiedFiles'): meta['modifiedFiles'] = task['modifiedFiles']
     if task.get('modifiedFileList'): meta['modifiedFileList'] = task['modifiedFileList']
     # Orchestration flow per-node run trace (resolved brief + bounded I/O per
@@ -234,6 +245,13 @@ def build_result_meta(task):
 # render path). _wire_fp is the giant (~226 KB/round); the rest are tiny but
 # equally value-free once persisted, so drop the whole diagnostic set.
 _USAGE_TRANSIENT_KEYS = ('_wire_fp', '_wire_static', '_wire_routing')
+# '_dispatch' is the dispatcher's per-round routing stamp (api.py): it
+# carries SECRET material (key/key_tail/latency_ms/attempt/429_retries)
+# that must never reach the DB, plus the ACTUAL served identity
+# (model/provider_id) that the durable cost authority (CP001D-05) needs.
+# Strip it FIELD-WISE: keep only the identity keys (FINDING-CP001D-09
+# security HIGH).
+_DISPATCH_ALLOWED_KEYS = ('model', 'provider_id')
 
 
 def _sanitize_usage_for_persist(usage):
@@ -247,6 +265,17 @@ def _sanitize_usage_for_persist(usage):
     """
     if not isinstance(usage, dict):
         return usage
+    if '_dispatch' in usage:
+        if isinstance(usage['_dispatch'], dict):
+            usage = {**usage, '_dispatch': {
+                k: usage['_dispatch'][k] for k in _DISPATCH_ALLOWED_KEYS
+                if (isinstance(usage['_dispatch'].get(k), str)
+                    and usage['_dispatch'][k])}}
+        else:
+            # Non-dict _dispatch (only possible via internal injection, not
+            # an external attack surface): drop the value entirely so the
+            # identity falls back to round/task — never persisted verbatim.
+            usage = {**usage, '_dispatch': {}}
     if not any(k in usage for k in _USAGE_TRANSIENT_KEYS):
         return usage
     return {k: v for k, v in usage.items() if k not in _USAGE_TRANSIENT_KEYS}
@@ -261,6 +290,86 @@ def _sanitize_api_rounds_for_persist(api_rounds):
         if isinstance(r, dict) and isinstance(r.get('usage'), dict):
             r = {**r, 'usage': _sanitize_usage_for_persist(r['usage'])}
         out.append(r)
+    return out
+
+
+# FINDING-CP001D-08: strict persist-boundary allowlist for the compaction
+# provenance ledger. Only the frozen keys survive; model/provider stay
+# None when absent (never patched with the task's requested identity, so
+# TASK-002's fail-closed audit can rely on the null).
+_COMPACTION_AGGREGATE_KEYS = ('n_calls',) + tuple(_NUMERIC_KEYS)
+
+
+def _sanitize_compaction_usage_for_persist(agg):
+    """Strict allowlist for the aggregate: n_calls + numeric token keys
+    only; any private field (e.g. '_calls') or unknown key is dropped.
+
+    FAILS CLOSED on wrong container types (str/list/etc.): returns {}
+    instead of the verbatim value, so build_result_meta omits the field
+    (FINDING-CP001D-09).
+    """
+    if not isinstance(agg, dict):
+        return {}
+    out = {}
+    for k in _COMPACTION_AGGREGATE_KEYS:
+        v = agg.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = v
+    return out
+
+_CALL_ALLOWED_KEYS = ('seq', 'kind', 'model', 'provider_id', 'usage',
+                      'provenance')
+_CALL_KINDS = ('L2', 'advanced')
+
+
+def _sanitize_compaction_calls_for_persist(calls):
+    """Strict allowlist for each per-call record (FINDING-CP001D-09).
+
+    FAILS CLOSED on wrong container types (dict/str/etc.): returns []
+    instead of the verbatim value. Each record is rebuilt from the
+    TRUSTED seq only:
+
+    - seq must be a positive int (bool is NOT an int here); otherwise the
+      whole record is dropped;
+    - kind must be L2/advanced, else the record is dropped;
+    - model/provider_id must be str or None (missing/empty/wrong type ->
+      None, never guessed from the task identity);
+    - usage keeps only numeric _NUMERIC_KEYS;
+    - provenance is REBUILT as
+      {source: 'compaction_usage', identity: 'compaction-<seq>'} — the
+      task-supplied provenance string is never trusted.
+
+    A record that cannot form the complete frozen shape is dropped.
+    """
+    if not isinstance(calls, list):
+        return []
+    out = []
+    for c in calls:
+        if not isinstance(c, dict):
+            continue
+        seq = c.get('seq')
+        if not isinstance(seq, int) or isinstance(seq, bool) or seq <= 0:
+            continue
+        kind = c.get('kind')
+        if kind not in _CALL_KINDS:
+            continue
+        model = c.get('model')
+        provider_id = c.get('provider_id')
+        rec = {
+            'seq': seq,
+            'kind': kind,
+            'model': model if isinstance(model, str) and model else None,
+            'provider_id': (provider_id
+                            if isinstance(provider_id, str) and provider_id
+                            else None),
+            'usage': {k: c['usage'][k] for k in _NUMERIC_KEYS
+                      if isinstance(c.get('usage'), dict)
+                      and isinstance(c['usage'].get(k), (int, float))
+                      and not isinstance(c['usage'].get(k), bool)},
+            'provenance': {'source': 'compaction_usage',
+                           'identity': f'compaction-{seq}'},
+        }
+        out.append(rec)
     return out
 
 

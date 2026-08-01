@@ -1234,3 +1234,148 @@ def test_outstanding_dispatch_workers_are_bounded(monkeypatch):
         time.sleep(0.05)
     assert threading.active_count() - base == 0, \
         'all workers must terminate once the dispatch unblocks'
+
+
+# ═════════════════════════════════════════════════════════════════════
+#  FINDING-CP001D-08: per-call compaction provenance NEVER enters
+#  Langfuse or the logs — only the aggregate span does.
+# ═════════════════════════════════════════════════════════════════════
+
+
+@pytest.mark.unit
+def test_compaction_provenance_never_enters_langfuse_or_logs(caplog):
+    """FINDING-CP001D-08: the per-call compaction provenance produced by
+    the REAL accumulator/finalizer must never reach the Langfuse payload
+    (only the aggregate compaction span with count/tokens) nor the logs.
+    Canary model/provider/identity/secret values prove the sweep."""
+    from lib.tasks_pkg.compaction._compaction_usage import (
+        record_compaction_usage, reset_compaction_usage)
+    from lib.tasks_pkg.orchestrator._finalize import _fold_compaction_usage_into_task
+    from lib.tasks_pkg.agent_context.langfuse_adapter import _build_trace_payload
+
+    conv_id = 'cv-cp001d-langfuse'
+    reset_compaction_usage(conv_id)
+    try:
+        # FINDING-CP001D-11: capture ALL log levels BEFORE the FIRST
+        # record_compaction_usage — the accumulator's own log record must
+        # provably be captured too, or the canary sweep below would be
+        # vacuous for the record path.
+        caplog.set_level(0)
+        record_compaction_usage(conv_id, {
+            'prompt_tokens': 900, 'completion_tokens': 100,
+            'total_tokens': 1000,
+            '_dispatch': {'model': 'claude-COMPACTION-CANARY-3',
+                          'provider_id': 'anthropic-canary',
+                          'key': 'sk-secret-canary', 'key_tail': '7777',
+                          'latency_ms': 42, 'attempt': 3, '429_retries': 2}},
+            'L2')
+        task = {
+            'id': 'task-cp001d-lf', 'convId': conv_id, 'status': 'done',
+            'finishReason': 'finished', 'model': 'gpt-4o',
+            'provider_id': 'openai',
+            'config': {'agenticContextMode': 'auto'},
+            'usage': {'prompt_tokens': 5000, 'completion_tokens': 300,
+                      'total_tokens': 5300},
+            'apiRounds': [{
+                'round': 1, 'tag': 'R1', 'model': 'gpt-4o',
+                'provider_id': 'openai',
+                'usage': {'prompt_tokens': 5000, 'completion_tokens': 300,
+                          'total_tokens': 5300}}],
+        }
+        # Capture ALL log levels from here on, so the fold INFO record is
+        # provably captured (the canary sweep below must not be vacuous).
+        caplog.set_level(0)
+        # REAL accumulator -> REAL finalizer fold (no hand-built calls).
+        _fold_compaction_usage_into_task(task)
+        assert task['compactionUsage']['n_calls'] == 1
+        assert task['compactionUsageCalls'][0]['model'] == (
+            'claude-COMPACTION-CANARY-3')
+
+        payload = _build_trace_payload(task)
+        assert payload is not None
+        blob = json.dumps(payload)
+        # The aggregate compaction span survives with count + tokens.
+        comp_spans = [s for s in payload['spans']
+                      if s['kind'] == 'compaction']
+        assert comp_spans, 'compaction span missing'
+        assert comp_spans[0]['calls'] == 1
+        assert comp_spans[0]['tokens']['totalInput'] == 900
+        # Per-call provenance and secrets never reach the payload.
+        for banned in ('COMPACTION-CANARY', 'anthropic-canary',
+                       'compaction-1', 'compaction_usage',
+                       'sk-secret-canary', '7777', 'latency_ms',
+                       'attempt', '429_retries', '_dispatch'):
+            assert banned not in blob, f'{banned} leaked into payload'
+        # …and never reach the logs either. BOTH the accumulator record
+        # log and the fold log MUST be present (proving the sweep is
+        # live, not vacuously green because nothing was captured) and
+        # carry no canary.
+        acc_logs = [r for r in caplog.records
+                    if '[CompactUsage]' in r.getMessage()]
+        fold_logs = [r for r in caplog.records
+                     if 'folded compaction usage' in r.getMessage()]
+        assert acc_logs, 'accumulator log missing — sweep is vacuous'
+        assert fold_logs, 'fold log missing — sweep is vacuous'
+        # Sweep the MESSAGE BODIES only (caplog.text prefixes every line
+        # with the module path, e.g. compaction._compaction_usage, which
+        # would be a false positive).
+        log_text = ' '.join(r.getMessage() for r in caplog.records)
+        for banned in ('COMPACTION-CANARY', 'anthropic-canary',
+                       'compaction-1', 'compaction_usage',
+                       'sk-secret-canary', '7777', 'latency_ms',
+                       'attempt', '429_retries', '_dispatch',
+                       'gpt-4o-mini', 'key_tail'):
+            assert banned not in log_text, f'{banned} leaked into logs'
+    finally:
+        reset_compaction_usage(conv_id)
+
+
+@pytest.mark.unit
+def test_compaction_usage_logs_only_sanitized_token_values(caplog):
+    """FINDING-CP001D-13: malformed token fields must not escape through
+    the accumulator INFO log. The real finalizer fold must still log too, so
+    this cannot pass merely by deleting either logging path."""
+    from lib.tasks_pkg.compaction._compaction_usage import (
+        record_compaction_usage, reset_compaction_usage)
+    from lib.tasks_pkg.orchestrator._finalize import _fold_compaction_usage_into_task
+
+    conv_id = 'cv-cp001d-raw-usage-log'
+    canaries = (
+        'CANARY_RAW_USAGE_LOG_PROMPT',
+        'CANARY_RAW_USAGE_LOG_INPUT',
+        'CANARY_RAW_USAGE_LOG_COMPLETION',
+        'CANARY_RAW_USAGE_LOG_OUTPUT',
+    )
+    reset_compaction_usage(conv_id)
+    try:
+        # Capture before the FIRST record call: both accumulator log entries
+        # must be in scope for the no-canary sweep below.
+        caplog.set_level(0)
+        record_compaction_usage(conv_id, {
+            'prompt_tokens': canaries[0],
+            'completion_tokens': canaries[2],
+        }, 'L2')
+        record_compaction_usage(conv_id, {
+            'input_tokens': canaries[1],
+            'output_tokens': canaries[3],
+        }, 'advanced')
+
+        _fold_compaction_usage_into_task({
+            'convId': conv_id,
+            'usage': {},
+        })
+
+        accumulator_logs = [record for record in caplog.records
+                            if '[CompactUsage]' in record.getMessage()]
+        fold_logs = [record for record in caplog.records
+                     if 'folded compaction usage' in record.getMessage()]
+        assert accumulator_logs, 'accumulator log missing — sweep is vacuous'
+        assert fold_logs, 'fold log missing — sweep is vacuous'
+
+        # Inspect message bodies rather than caplog.text: logger names may
+        # contain source/module strings unrelated to payload privacy.
+        message_text = ' '.join(record.getMessage() for record in caplog.records)
+        for canary in canaries:
+            assert canary not in message_text, f'{canary} leaked into INFO logs'
+    finally:
+        reset_compaction_usage(conv_id)

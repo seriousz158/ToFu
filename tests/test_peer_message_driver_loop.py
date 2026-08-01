@@ -29,11 +29,14 @@ Run::
 
 from __future__ import annotations
 
+import copy
+import json
 import os
 import tempfile
 import threading
 import time
 import unittest
+import uuid
 
 import pytest
 
@@ -78,7 +81,9 @@ class EndpointDriverLoopPeerTest(unittest.TestCase):
         When ``neuter`` is True, drain_peer_messages_into is replaced by a no-op
         BEFORE the loop starts — reproducing the pre-fix (no driver hook) state.
         """
-        import lib.tasks_pkg.endpoint as ep_mod
+        import importlib
+
+        ep_mod = importlib.import_module('lib.tasks_pkg.endpoint._run')
         from lib import agent_inbox
 
         task = _build_task('epconv00000001')
@@ -193,6 +198,391 @@ class EndpointDriverLoopPeerTest(unittest.TestCase):
         self.assertEqual(agent_inbox.peek('epconv00000001'), 1,
                          'the undelivered twin remains in the inbox = the '
                          'stranding the driver hook fixes')
+
+
+def test_endpoint_keeps_each_subturn_generation_and_compaction_call(monkeypatch):
+    """The real endpoint driver must retain every child turn's audit ledger.
+
+    Planner, Worker, and Critic each run through the endpoint's sub-turn
+    boundary. Their helper fakes model the finalized state that a real
+    ``_run_single_turn`` leaves on the shared task, without involving a model
+    or database. The final Langfuse payload must therefore contain one
+    generation per child turn, while the durable compaction ledger preserves
+    all three calls with unique identities.
+    """
+    import importlib
+
+    ep_mod = importlib.import_module('lib.tasks_pkg.endpoint._run')
+    from lib.tasks_pkg.agent_context.langfuse_adapter import _build_trace_payload
+    import lib.cost as lib_cost
+
+    task = _build_task('ep-ledger-0001')
+    task['config'] = {'agenticContextMode': 'auto'}
+    task['endpoint_mode'] = True
+
+    def fake_compute_cost(usage, *, model_id=None, provider_id=None):
+        return {
+            'costCny': 0.0001,
+            'costUsd': 0.00001,
+            'inputTokens': usage.get('prompt_tokens', 0),
+            'outputTokens': usage.get('completion_tokens', 0),
+        }
+
+    monkeypatch.setattr(lib_cost, 'compute_cost', fake_compute_cost)
+
+    def _set_subturn_ledger(t, *, round_num, model, prompt_tokens):
+        t['apiRounds'] = [{
+            'round': round_num,
+            'tag': f'endpoint-{round_num}',
+            'model': model,
+            'provider_id': 'fake-provider',
+            'usage': {
+                'prompt_tokens': prompt_tokens,
+                'completion_tokens': 1,
+                'total_tokens': prompt_tokens + 1,
+                '_dispatch': {'model': model, 'provider_id': 'fake-provider'},
+            },
+        }]
+        t['compactionUsage'] = {
+            'n_calls': 1,
+            'prompt_tokens': prompt_tokens,
+            'completion_tokens': 1,
+            'total_tokens': prompt_tokens + 1,
+        }
+        t['compactionUsageCalls'] = [{
+            'seq': 1,
+            'kind': 'L2',
+            'model': model,
+            'provider_id': 'fake-provider',
+            'usage': {
+                'prompt_tokens': prompt_tokens,
+                'completion_tokens': 1,
+                'total_tokens': prompt_tokens + 1,
+            },
+            'provenance': {
+                'source': 'compaction_usage',
+                'identity': 'compaction-1',
+            },
+        }]
+        return {
+            'prompt_tokens': prompt_tokens,
+            'completion_tokens': 1,
+            'total_tokens': prompt_tokens + 1,
+        }
+
+    def fake_planner(t, messages, *, planner_tag='initial'):
+        usage = _set_subturn_ledger(
+            t, round_num=1, model='planner-model', prompt_tokens=10)
+        return {'content': 'plan', 'thinking': '', 'usage': usage,
+                'messages': list(messages), 'error': None}
+
+    def fake_worker(t, messages_override=None):
+        usage = _set_subturn_ledger(
+            t, round_num=2, model='worker-model', prompt_tokens=20)
+        t['toolRounds'] = [{'roundNum': 1, 'toolName': 'apply_diff'}]
+        return {
+            'content': 'work', 'thinking': '', 'usage': usage,
+            'messages': list(messages_override or []) + [
+                {'role': 'assistant', 'content': 'work'}],
+            'error': None,
+        }
+
+    def fake_critic(t, original_messages, worker_messages, *, iteration=0,
+                    latest_tool_rounds=None, cumulative_state_changing=0):
+        usage = _set_subturn_ledger(
+            t, round_num=3, model='critic-model', prompt_tokens=30)
+        return {
+            'feedback': 'approved', 'next_phase': 'stop', 'should_stop': True,
+            'plan_defect': None, 'content': 'approved', 'thinking': '',
+            'usage': usage, 'error': None,
+        }
+
+    monkeypatch.setattr(ep_mod, '_run_planner_turn', fake_planner)
+    monkeypatch.setattr(ep_mod, '_run_single_turn', fake_worker)
+    monkeypatch.setattr(ep_mod, '_run_critic_turn', fake_critic)
+    monkeypatch.setattr(ep_mod, 'drain_peer_messages_into', lambda *args, **kwargs: 0)
+    monkeypatch.setattr(ep_mod, '_sync_endpoint_turns_to_conversation',
+                        lambda *args, **kwargs: None)
+    monkeypatch.setattr(ep_mod, '_trigger_per_turn_auto_translate',
+                        lambda *args, **kwargs: None)
+    monkeypatch.setattr(ep_mod, '_trigger_endpoint_auto_translate',
+                        lambda *args, **kwargs: None)
+    monkeypatch.setattr(ep_mod, 'append_event', lambda *args, **kwargs: None)
+    monkeypatch.setattr(ep_mod, 'persist_task_result', lambda *args, **kwargs: None)
+
+    ep_mod.run_endpoint_task(task)
+
+    payload = _build_trace_payload(task)
+    assert payload is not None
+    assert [generation['round'] for generation in payload['generations']] == [1, 2, 3]
+    assert [generation['model'] for generation in payload['generations']] == [
+        'planner-model', 'worker-model', 'critic-model']
+    assert all(generation.get('cost') for generation in payload['generations']), (
+        'every endpoint-managed apiRound must carry the durable ToFu cost '
+        'snapshot before Langfuse builds generations')
+    assert task['compactionUsage'] == {
+        'n_calls': 3,
+        'prompt_tokens': 60,
+        'completion_tokens': 3,
+        'total_tokens': 63,
+    }
+    assert [call['seq'] for call in task['compactionUsageCalls']] == [1, 2, 3]
+    assert [call['provenance']['identity'] for call in task['compactionUsageCalls']] == [
+        'compaction-1', 'compaction-2', 'compaction-3']
+
+
+def test_endpoint_turn_usage_is_sanitized_before_event_and_conversation_sync(
+        monkeypatch):
+    """FINDING-CP001D-18: endpoint child usage must pass the existing
+    persistence sanitizer before it reaches an event or an endpoint turn.
+
+    This drives the real endpoint loop and real endpoint-turn translator
+    against a memory-only ConversationStore.  A raw dispatcher object with
+    credential canaries must retain only its public serving identity in both
+    surfaces; no database or model/network call is involved.
+    """
+    import importlib
+
+    from lib.agent_core.store import set_conversation_store
+
+    ep_mod = importlib.import_module('lib.tasks_pkg.endpoint._run')
+
+    class _Store:
+        def __init__(self):
+            self.messages = [{'role': 'user', 'content': 'Do the thing.'}]
+            self.updated_at = 1
+
+        def load_conversation_messages(self, conv_id):
+            return copy.deepcopy(self.messages), self.updated_at
+
+        def sync_conversation_with_search(self, conv_id, messages):
+            self.messages = copy.deepcopy(messages)
+            self.updated_at += 1
+            return self.updated_at
+
+    store = _Store()
+    set_conversation_store(store)
+    task = _build_task('ep-usage-sanitize-0001')
+    raw_usage = {
+        'prompt_tokens': 10,
+        'completion_tokens': 2,
+        'total_tokens': 12,
+        '_dispatch': {
+            'model': 'gpt-4o-mini',
+            'provider_id': 'openai',
+            'key': 'ENDPOINT_USAGE_SECRET_CANARY',
+            'key_tail': 'ENDPOINT_USAGE_TAIL_CANARY',
+            'latency_ms': 17,
+            'attempt': 2,
+            '429_retries': 1,
+        },
+    }
+
+    def fake_planner(t, messages, *, planner_tag='initial'):
+        return {
+            'content': 'plan', 'thinking': '', 'usage': copy.deepcopy(raw_usage),
+            'messages': list(messages), 'error': None,
+        }
+
+    def fake_worker(t, messages_override=None):
+        t['toolRounds'] = [{'roundNum': 1, 'toolName': 'apply_diff'}]
+        return {
+            'content': 'work', 'thinking': '', 'usage': copy.deepcopy(raw_usage),
+            'messages': list(messages_override or []) + [
+                {'role': 'assistant', 'content': 'work'}],
+            'error': None,
+        }
+
+    def fake_critic(t, original_messages, worker_messages, *, iteration=0,
+                    latest_tool_rounds=None, cumulative_state_changing=0):
+        return {
+            'feedback': 'approved', 'next_phase': 'stop', 'should_stop': True,
+            'plan_defect': None, 'content': 'approved', 'thinking': '',
+            'usage': copy.deepcopy(raw_usage), 'error': None,
+        }
+
+    monkeypatch.setattr(ep_mod, '_run_planner_turn', fake_planner)
+    monkeypatch.setattr(ep_mod, '_run_single_turn', fake_worker)
+    monkeypatch.setattr(ep_mod, '_run_critic_turn', fake_critic)
+    monkeypatch.setattr(ep_mod, 'drain_peer_messages_into', lambda *args, **kwargs: 0)
+    monkeypatch.setattr(ep_mod, 'persist_task_result', lambda task: None)
+    monkeypatch.setattr(ep_mod, '_trigger_per_turn_auto_translate',
+                        lambda *args, **kwargs: None)
+    monkeypatch.setattr(ep_mod, '_trigger_endpoint_auto_translate',
+                        lambda *args, **kwargs: None)
+    try:
+        ep_mod.run_endpoint_task(task)
+    finally:
+        set_conversation_store(None)
+
+    turn_messages = [message for message in store.messages
+                     if message.get('_isEndpointPlanner')
+                     or message.get('_epIteration')]
+    assert turn_messages, 'real endpoint translator did not persist turns'
+    for message in turn_messages:
+        if not message.get('usage'):
+            continue
+        assert message['usage']['_dispatch'] == {
+            'model': 'gpt-4o-mini', 'provider_id': 'openai'}
+    surfaces = json.dumps({
+        'conversation': store.messages,
+        'events': task['events'],
+    })
+    for canary in ('ENDPOINT_USAGE_SECRET_CANARY',
+                   'ENDPOINT_USAGE_TAIL_CANARY', 'latency_ms',
+                   '429_retries'):
+        assert canary not in surfaces, f'{canary} leaked across endpoint boundary'
+
+
+def test_endpoint_final_ledger_is_priced_and_dual_persisted(monkeypatch):
+    """FINDING-CP001D-19/20: endpoint finalization must stamp each child
+    apiRound and write the restored compaction ledger to both durable sources.
+
+    The real endpoint-turn sync and real persist_task_result are intentionally
+    left enabled.  Fakes replace only planner/worker/critic model work.
+    """
+    import importlib
+
+    from lib.database import DOMAIN_CHAT, db_execute_with_retry, get_thread_db
+    from lib.database import json_dumps_pg
+    from lib.database._core_schema import CONVERSATIONS, upsert
+    from lib.tasks_pkg.manager import create_task, discard_task
+    from lib.tasks_pkg.agent_context import langfuse_adapter
+    import lib.tasks_pkg.manager._sync as sync_mod
+
+    ep_mod = importlib.import_module('lib.tasks_pkg.endpoint._run')
+    conv_id = f'cv-endpoint-ledger-{uuid.uuid4().hex}'
+    db = get_thread_db(DOMAIN_CHAT)
+    now_ms = int(time.time() * 1000)
+    upsert(db, CONVERSATIONS, {
+        'id': conv_id, 'user_id': 1, 'title': 'endpoint-ledger',
+        'messages': json_dumps_pg([
+            {'role': 'user', 'content': 'Do the thing.', 'timestamp': 1},
+        ]),
+        'msg_count': 1, 'created_at': now_ms, 'updated_at': now_ms,
+    }, insert_cols=['id', 'user_id', 'title', 'messages', 'msg_count',
+                    'created_at', 'updated_at'], retry=True)
+    db.commit()
+
+    task = None
+    try:
+        task = create_task(
+            conv_id, [{'role': 'user', 'content': 'Do the thing.'}], {})
+        task.update({
+            'endpoint_mode': True,
+            'model': 'gpt-4o-mini',
+            'provider_id': 'openai',
+        })
+
+        def set_subturn_ledger(t, *, round_num, prompt_tokens):
+            usage = {
+                'prompt_tokens': prompt_tokens,
+                'completion_tokens': 1,
+                'total_tokens': prompt_tokens + 1,
+                '_dispatch': {'model': 'gpt-4o-mini', 'provider_id': 'openai'},
+            }
+            t['apiRounds'] = [{
+                'round': round_num,
+                'tag': f'endpoint-{round_num}',
+                'model': 'gpt-4o-mini',
+                'provider_id': 'openai',
+                'usage': usage,
+            }]
+            t['compactionUsage'] = {
+                'n_calls': 1,
+                'prompt_tokens': prompt_tokens,
+                'completion_tokens': 1,
+                'total_tokens': prompt_tokens + 1,
+            }
+            t['compactionUsageCalls'] = [{
+                'seq': 1,
+                'kind': 'L2',
+                'model': 'gpt-4o-mini',
+                'provider_id': 'openai',
+                'usage': {
+                    'prompt_tokens': prompt_tokens,
+                    'completion_tokens': 1,
+                    'total_tokens': prompt_tokens + 1,
+                },
+                'provenance': {
+                    'source': 'compaction_usage', 'identity': 'compaction-1'},
+            }]
+            return usage
+
+        def fake_planner(t, messages, *, planner_tag='initial'):
+            return {
+                'content': 'plan', 'thinking': '',
+                'usage': set_subturn_ledger(t, round_num=1, prompt_tokens=10),
+                'messages': list(messages), 'error': None,
+            }
+
+        def fake_worker(t, messages_override=None):
+            t['toolRounds'] = [{'roundNum': 1, 'toolName': 'apply_diff'}]
+            return {
+                'content': 'work', 'thinking': '',
+                'usage': set_subturn_ledger(t, round_num=2, prompt_tokens=20),
+                'messages': list(messages_override or []) + [
+                    {'role': 'assistant', 'content': 'work'}],
+                'error': None,
+            }
+
+        def fake_critic(t, original_messages, worker_messages, *, iteration=0,
+                        latest_tool_rounds=None, cumulative_state_changing=0):
+            return {
+                'feedback': 'approved', 'next_phase': 'stop', 'should_stop': True,
+                'plan_defect': None, 'content': 'approved', 'thinking': '',
+                'usage': set_subturn_ledger(t, round_num=3, prompt_tokens=30),
+                'error': None,
+            }
+
+        monkeypatch.setattr(ep_mod, '_run_planner_turn', fake_planner)
+        monkeypatch.setattr(ep_mod, '_run_single_turn', fake_worker)
+        monkeypatch.setattr(ep_mod, '_run_critic_turn', fake_critic)
+        monkeypatch.setattr(ep_mod, 'drain_peer_messages_into',
+                            lambda *args, **kwargs: 0)
+        monkeypatch.setattr(ep_mod, '_trigger_per_turn_auto_translate',
+                            lambda *args, **kwargs: None)
+        monkeypatch.setattr(ep_mod, '_trigger_endpoint_auto_translate',
+                            lambda *args, **kwargs: None)
+        monkeypatch.setattr(langfuse_adapter, 'emit_task_trace', lambda task: None)
+        monkeypatch.setattr(sync_mod, '_dispatch_queued_message',
+                            lambda task: None)
+        monkeypatch.setattr(sync_mod, '_maybe_refresh_project_summary',
+                            lambda task: None)
+        monkeypatch.setattr(sync_mod, '_update_proactive_execution_status',
+                            lambda task: None)
+
+        ep_mod.run_endpoint_task(task)
+
+        assert len(task['apiRounds']) == 3
+
+        result_row = db.execute(
+            'SELECT metadata FROM task_results WHERE task_id=?',
+            (task['id'],)).fetchone()
+        assert result_row is not None, 'real persist_task_result did not write metadata'
+        metadata = (json.loads(result_row[0])
+                    if isinstance(result_row[0], str) else result_row[0])
+        assert metadata['compactionUsage']['n_calls'] == 3
+        assert len(metadata['compactionUsageCalls']) == 3
+
+        conversation_row = db.execute(
+            'SELECT messages FROM conversations WHERE id=? AND user_id=1',
+            (conv_id,)).fetchone()
+        messages = (json.loads(conversation_row[0])
+                    if isinstance(conversation_row[0], str) else conversation_row[0])
+        assert messages[-1].get('compactionUsage') == metadata['compactionUsage']
+        assert messages[-1].get('compactionUsageCalls') == (
+            metadata['compactionUsageCalls'])
+        assert all(round_['cost'] for round_ in task['apiRounds']), (
+            'endpoint child rounds must be cost-stamped before task persistence')
+    finally:
+        if task is not None:
+            discard_task(task['id'], conv_id)
+        db_execute_with_retry(
+            db, 'DELETE FROM task_results WHERE conv_id=?', (conv_id,))
+        db_execute_with_retry(
+            db, 'DELETE FROM conversations WHERE id=? AND user_id=1', (conv_id,))
+        db.commit()
 
 
 class DrainHelperGuardTest(unittest.TestCase):
