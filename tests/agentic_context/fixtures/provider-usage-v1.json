@@ -1,0 +1,639 @@
+{
+  "runs": [
+    {
+      "run_id": "openai-cache",
+      "arm": "auto",
+      "model": "gpt-4o",
+      "provider_id": "openai",
+      "usage": {
+        "prompt_tokens": 5900,
+        "completion_tokens": 400,
+        "total_tokens": 6300
+      },
+      "apiRounds": [
+        {
+          "round": 1,
+          "tag": "R1",
+          "model": "gpt-4o",
+          "provider_id": "openai",
+          "usage": {
+            "prompt_tokens": 5000,
+            "completion_tokens": 300,
+            "total_tokens": 5300,
+            "cache_read_tokens": 2000
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "dispatch-1"
+          },
+          "cost": {
+            "costUsd": 0.013,
+            "costCny": 0.0941,
+            "inputTokens": 3000,
+            "outputTokens": 300,
+            "totalInputTokens": 5000,
+            "cacheWriteTokens": 0,
+            "cacheReadTokens": 2000,
+            "thinkingTokens": 0,
+            "inputCostCny": 0.0543,
+            "outputCostCny": 0.02172,
+            "cacheWriteCostCny": 0.0,
+            "cacheReadCostCny": 0.0181,
+            "inputCostUsd": 0.0075,
+            "outputCostUsd": 0.003,
+            "cacheWriteCostUsd": 0.0,
+            "cacheReadCostUsd": 0.0025,
+            "cacheSavingsCny": 0.0181,
+            "cacheSavingsUsd": 0.0025
+          }
+        }
+      ],
+      "compaction_calls": [
+        {
+          "seq": 1,
+          "usage": {
+            "prompt_tokens": 900,
+            "completion_tokens": 100,
+            "total_tokens": 1000
+          },
+          "provenance": {
+            "source": "compaction_usage",
+            "identity": "compaction-1"
+          }
+        }
+      ],
+      "expected": {
+        "per_round_total_input": [
+          5000
+        ],
+        "run_total_input": 5900,
+        "compaction_total_input": 900,
+        "per_round_cost_canonical": [
+          "{\"cacheReadCostCny\":0.0181,\"cacheReadCostUsd\":0.0025,\"cacheReadTokens\":2000,\"cacheSavingsCny\":0.0181,\"cacheSavingsUsd\":0.0025,\"cacheWriteCostCny\":0,\"cacheWriteCostUsd\":0,\"cacheWriteTokens\":0,\"costCny\":0.0941,\"costUsd\":0.013,\"inputCostCny\":0.0543,\"inputCostUsd\":0.0075,\"inputTokens\":3000,\"outputCostCny\":0.02172,\"outputCostUsd\":0.003,\"outputTokens\":300,\"thinkingTokens\":0,\"totalInputTokens\":5000}"
+        ],
+        "per_round_cache_read": [
+          2000
+        ],
+        "generation_model": [
+          "gpt-4o"
+        ],
+        "generation_provider": [
+          "openai"
+        ]
+      }
+    },
+    {
+      "run_id": "anthropic-cache-reasoning",
+      "arm": "auto",
+      "model": "claude-3-7-sonnet",
+      "provider_id": "anthropic",
+      "apiRounds": [
+        {
+          "round": 2,
+          "tag": "R2",
+          "model": "claude-3-7-sonnet",
+          "provider_id": "anthropic",
+          "usage": {
+            "input_tokens": 600,
+            "output_tokens": 250,
+            "cache_creation_input_tokens": 400,
+            "cache_read_input_tokens": 600,
+            "thinking_tokens": 120
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "dispatch-2"
+          },
+          "cost": {
+            "costUsd": 0.0362,
+            "costCny": 0.2617,
+            "inputTokens": 600,
+            "outputTokens": 250,
+            "totalInputTokens": 1600,
+            "cacheWriteTokens": 400,
+            "cacheReadTokens": 600,
+            "thinkingTokens": 120,
+            "inputCostCny": 0.06516,
+            "outputCostCny": 0.13575,
+            "cacheWriteCostCny": 0.0543,
+            "cacheReadCostCny": 0.006516,
+            "inputCostUsd": 0.009,
+            "outputCostUsd": 0.01875,
+            "cacheWriteCostUsd": 0.0075,
+            "cacheReadCostUsd": 0.0009,
+            "cacheSavingsCny": 0.047784,
+            "cacheSavingsUsd": 0.0066
+          }
+        }
+      ],
+      "compaction_calls": [
+        {
+          "seq": 2,
+          "usage": {
+            "input_tokens": 700,
+            "output_tokens": 90,
+            "total_tokens": 790
+          },
+          "provenance": {
+            "source": "compaction_usage",
+            "identity": "compaction-2"
+          }
+        },
+        {
+          "seq": 3,
+          "usage": {
+            "input_tokens": 300,
+            "output_tokens": 60,
+            "total_tokens": 360
+          },
+          "provenance": {
+            "source": "compaction_usage",
+            "identity": "compaction-3"
+          }
+        }
+      ],
+      "expected": {
+        "per_round_total_input": [
+          1600
+        ],
+        "run_total_input": 2600,
+        "compaction_total_input": 1000,
+        "per_round_cost_canonical": [
+          "{\"cacheReadCostCny\":0.006516,\"cacheReadCostUsd\":0.0009,\"cacheReadTokens\":600,\"cacheSavingsCny\":0.047784,\"cacheSavingsUsd\":0.0066,\"cacheWriteCostCny\":0.0543,\"cacheWriteCostUsd\":0.0075,\"cacheWriteTokens\":400,\"costCny\":0.2617,\"costUsd\":0.0362,\"inputCostCny\":0.06516,\"inputCostUsd\":0.009,\"inputTokens\":600,\"outputCostCny\":0.13575,\"outputCostUsd\":0.01875,\"outputTokens\":250,\"thinkingTokens\":120,\"totalInputTokens\":1600}"
+        ],
+        "per_round_cache_read": [
+          600
+        ],
+        "generation_model": [
+          "claude-3-7-sonnet"
+        ],
+        "generation_provider": [
+          "anthropic"
+        ]
+      }
+    },
+    {
+      "run_id": "dispatch-identity-priority",
+      "arm": "auto",
+      "model": "gpt-4o",
+      "provider_id": "openai",
+      "apiRounds": [
+        {
+          "round": 3,
+          "tag": "R3",
+          "model": "gpt-4o",
+          "provider_id": "openai",
+          "usage": {
+            "prompt_tokens": 2200,
+            "completion_tokens": 180,
+            "total_tokens": 2380,
+            "_dispatch": {
+              "key": "key-ds-1",
+              "model": "deepseek-v3",
+              "key_tail": "0000",
+              "provider_id": "deepseek",
+              "latency_ms": 812,
+              "attempt": 1,
+              "429_retries": 0
+            }
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "dispatch-3"
+          },
+          "cost": {
+            "costUsd": 0.0465,
+            "costCny": 0.3367,
+            "inputTokens": 2200,
+            "outputTokens": 180,
+            "totalInputTokens": 2200,
+            "cacheWriteTokens": 0,
+            "cacheReadTokens": 0,
+            "thinkingTokens": 0,
+            "inputCostCny": 0.23892,
+            "outputCostCny": 0.09774,
+            "cacheWriteCostCny": 0.0,
+            "cacheReadCostCny": 0.0,
+            "inputCostUsd": 0.033,
+            "outputCostUsd": 0.0135,
+            "cacheWriteCostUsd": 0.0,
+            "cacheReadCostUsd": 0.0,
+            "cacheSavingsCny": 0.0,
+            "cacheSavingsUsd": 0.0
+          }
+        }
+      ],
+      "compaction_calls": [],
+      "expected": {
+        "per_round_total_input": [
+          2200
+        ],
+        "run_total_input": 2200,
+        "compaction_total_input": 0,
+        "per_round_cost_canonical": [
+          "{\"cacheReadCostCny\":0,\"cacheReadCostUsd\":0,\"cacheReadTokens\":0,\"cacheSavingsCny\":0,\"cacheSavingsUsd\":0,\"cacheWriteCostCny\":0,\"cacheWriteCostUsd\":0,\"cacheWriteTokens\":0,\"costCny\":0.3367,\"costUsd\":0.0465,\"inputCostCny\":0.23892,\"inputCostUsd\":0.033,\"inputTokens\":2200,\"outputCostCny\":0.09774,\"outputCostUsd\":0.0135,\"outputTokens\":180,\"thinkingTokens\":0,\"totalInputTokens\":2200}"
+        ],
+        "per_round_cache_read": [
+          0
+        ],
+        "generation_model": [
+          "deepseek-v3"
+        ],
+        "generation_provider": [
+          "deepseek"
+        ],
+        "dispatch_identity_mismatch": true
+      }
+    },
+    {
+      "run_id": "missing-usage",
+      "apiRounds": [
+        {
+          "round": 1,
+          "tag": "R1",
+          "model": "gpt-4o",
+          "provenance": {
+            "source": "api_round",
+            "identity": "round-1"
+          }
+        }
+      ],
+      "expected": {
+        "invalid": "missing_usage"
+      }
+    },
+    {
+      "run_id": "missing-dedup-provenance",
+      "apiRounds": [
+        {
+          "round": 1,
+          "tag": "R1",
+          "model": "gpt-4o",
+          "provider_id": "openai",
+          "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 2,
+            "total_tokens": 12
+          }
+        }
+      ],
+      "expected": {
+        "invalid": "missing_dedup_provenance"
+      }
+    },
+    {
+      "run_id": "conflicting-dedup-provenance",
+      "apiRounds": [
+        {
+          "round": 1,
+          "tag": "R1",
+          "model": "gpt-4o",
+          "provider_id": "openai",
+          "usage": {
+            "prompt_tokens": 5000,
+            "completion_tokens": 300,
+            "total_tokens": 5300,
+            "cache_read_tokens": 2000
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "round-1"
+          },
+          "cost": {
+            "costUsd": 0.013,
+            "costCny": 0.0941,
+            "inputTokens": 3000,
+            "outputTokens": 300,
+            "totalInputTokens": 5000,
+            "cacheWriteTokens": 0,
+            "cacheReadTokens": 2000,
+            "thinkingTokens": 0,
+            "inputCostCny": 0.0543,
+            "outputCostCny": 0.02172,
+            "cacheWriteCostCny": 0.0,
+            "cacheReadCostCny": 0.0181,
+            "inputCostUsd": 0.0075,
+            "outputCostUsd": 0.003,
+            "cacheWriteCostUsd": 0.0,
+            "cacheReadCostUsd": 0.0025,
+            "cacheSavingsCny": 0.0181,
+            "cacheSavingsUsd": 0.0025
+          }
+        }
+      ],
+      "compaction_calls": [
+        {
+          "seq": 1,
+          "usage": {
+            "prompt_tokens": 5,
+            "completion_tokens": 1,
+            "total_tokens": 6
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "round-1"
+          }
+        }
+      ],
+      "expected": {
+        "invalid": "conflicting_dedup_provenance"
+      }
+    },
+    {
+      "run_id": "cross-namespace-identity-collision",
+      "apiRounds": [
+        {
+          "round": 1,
+          "tag": "R1",
+          "model": "gpt-4o",
+          "provider_id": "openai",
+          "usage": {
+            "prompt_tokens": 5000,
+            "completion_tokens": 300,
+            "total_tokens": 5300,
+            "cache_read_tokens": 2000
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "round-1"
+          },
+          "cost": {
+            "costUsd": 0.013,
+            "costCny": 0.0941,
+            "inputTokens": 3000,
+            "outputTokens": 300,
+            "totalInputTokens": 5000,
+            "cacheWriteTokens": 0,
+            "cacheReadTokens": 2000,
+            "thinkingTokens": 0,
+            "inputCostCny": 0.0543,
+            "outputCostCny": 0.02172,
+            "cacheWriteCostCny": 0.0,
+            "cacheReadCostCny": 0.0181,
+            "inputCostUsd": 0.0075,
+            "outputCostUsd": 0.003,
+            "cacheWriteCostUsd": 0.0,
+            "cacheReadCostUsd": 0.0025,
+            "cacheSavingsCny": 0.0181,
+            "cacheSavingsUsd": 0.0025
+          }
+        }
+      ],
+      "compaction_calls": [
+        {
+          "seq": 1,
+          "usage": {
+            "prompt_tokens": 5,
+            "completion_tokens": 1,
+            "total_tokens": 6
+          },
+          "provenance": {
+            "source": "compaction_usage",
+            "identity": "round-1"
+          }
+        }
+      ],
+      "expected": {
+        "invalid": "conflicting_dedup_provenance"
+      }
+    },
+    {
+      "run_id": "untraceable-dedup-provenance",
+      "apiRounds": [
+        {
+          "round": 1,
+          "tag": "R1",
+          "model": "gpt-4o",
+          "provider_id": "openai",
+          "usage": {
+            "prompt_tokens": 5000,
+            "completion_tokens": 300,
+            "total_tokens": 5300,
+            "cache_read_tokens": 2000
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "round-1"
+          },
+          "cost": {
+            "costUsd": 0.013,
+            "costCny": 0.0941,
+            "inputTokens": 3000,
+            "outputTokens": 300,
+            "totalInputTokens": 5000,
+            "cacheWriteTokens": 0,
+            "cacheReadTokens": 2000,
+            "thinkingTokens": 0,
+            "inputCostCny": 0.0543,
+            "outputCostCny": 0.02172,
+            "cacheWriteCostCny": 0.0,
+            "cacheReadCostCny": 0.0181,
+            "inputCostUsd": 0.0075,
+            "outputCostUsd": 0.003,
+            "cacheWriteCostUsd": 0.0,
+            "cacheReadCostUsd": 0.0025,
+            "cacheSavingsCny": 0.0181,
+            "cacheSavingsUsd": 0.0025
+          }
+        }
+      ],
+      "compaction_calls": [
+        {
+          "seq": 1,
+          "usage": {
+            "prompt_tokens": 5,
+            "completion_tokens": 1,
+            "total_tokens": 6
+          },
+          "provenance": {
+            "source": "compaction_usage",
+            "identity": ""
+          }
+        }
+      ],
+      "expected": {
+        "invalid": "untraceable_dedup_provenance"
+      }
+    },
+    {
+      "run_id": "duplicate-compaction-provenance",
+      "apiRounds": [
+        {
+          "round": 1,
+          "tag": "R1",
+          "model": "gpt-4o",
+          "provider_id": "openai",
+          "usage": {
+            "prompt_tokens": 5000,
+            "completion_tokens": 300,
+            "total_tokens": 5300,
+            "cache_read_tokens": 2000
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "round-1"
+          },
+          "cost": {
+            "costUsd": 0.013,
+            "costCny": 0.0941,
+            "inputTokens": 3000,
+            "outputTokens": 300,
+            "totalInputTokens": 5000,
+            "cacheWriteTokens": 0,
+            "cacheReadTokens": 2000,
+            "thinkingTokens": 0,
+            "inputCostCny": 0.0543,
+            "outputCostCny": 0.02172,
+            "cacheWriteCostCny": 0.0,
+            "cacheReadCostCny": 0.0181,
+            "inputCostUsd": 0.0075,
+            "outputCostUsd": 0.003,
+            "cacheWriteCostUsd": 0.0,
+            "cacheReadCostUsd": 0.0025,
+            "cacheSavingsCny": 0.0181,
+            "cacheSavingsUsd": 0.0025
+          }
+        }
+      ],
+      "compaction_calls": [
+        {
+          "seq": 1,
+          "usage": {
+            "prompt_tokens": 5,
+            "completion_tokens": 1,
+            "total_tokens": 6
+          },
+          "provenance": {
+            "source": "compaction_usage",
+            "identity": "compaction-1"
+          }
+        },
+        {
+          "seq": 2,
+          "usage": {
+            "prompt_tokens": 5,
+            "completion_tokens": 1,
+            "total_tokens": 6
+          },
+          "provenance": {
+            "source": "compaction_usage",
+            "identity": "compaction-1"
+          }
+        }
+      ],
+      "expected": {
+        "invalid": "conflicting_dedup_provenance"
+      }
+    },
+    {
+      "run_id": "duplicate-api-round",
+      "apiRounds": [
+        {
+          "round": 1,
+          "tag": "R1",
+          "model": "gpt-4o",
+          "provider_id": "openai",
+          "usage": {
+            "prompt_tokens": 5000,
+            "completion_tokens": 300,
+            "total_tokens": 5300,
+            "cache_read_tokens": 2000
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "round-1"
+          }
+        },
+        {
+          "round": 2,
+          "tag": "R2",
+          "model": "gpt-4o",
+          "provider_id": "openai",
+          "usage": {
+            "prompt_tokens": 5000,
+            "completion_tokens": 300,
+            "total_tokens": 5300,
+            "cache_read_tokens": 2000
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "round-1"
+          }
+        }
+      ],
+      "expected": {
+        "invalid": "duplicate_api_round"
+      }
+    },
+    {
+      "run_id": "unknown-identity",
+      "apiRounds": [
+        {
+          "round": 1,
+          "tag": "R1",
+          "usage": {
+            "prompt_tokens": 5000,
+            "completion_tokens": 300,
+            "total_tokens": 5300,
+            "cache_read_tokens": 2000
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "round-1"
+          }
+        }
+      ],
+      "expected": {
+        "invalid": "unknown_identity"
+      }
+    },
+    {
+      "run_id": "missing-cost-snapshot",
+      "apiRounds": [
+        {
+          "round": 1,
+          "tag": "R1",
+          "model": "gpt-4o",
+          "provider_id": "openai",
+          "usage": {
+            "prompt_tokens": 5000,
+            "completion_tokens": 300,
+            "total_tokens": 5300,
+            "cache_read_tokens": 2000
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "round-1"
+          }
+        }
+      ],
+      "expected": {
+        "invalid": "missing_cost_snapshot"
+      }
+    },
+    {
+      "run_id": "off-zero-input",
+      "arm": "off",
+      "apiRounds": [
+        {
+          "round": 1,
+          "tag": "R1",
+          "model": "gpt-4o",
+          "provider_id": "openai",
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0
+          },
+          "provenance": {
+            "source": "api_round",
+            "identity": "dispatch-1"
+          }
+        }
+      ],
+      "expected": {
+        "invalid": "off_input_zero"
+      }
+    }
+  ]
+}

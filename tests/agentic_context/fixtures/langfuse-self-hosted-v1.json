@@ -1,0 +1,43 @@
+{
+  "description": "TASK-002 CP-002D self-hosted Langfuse integration contract for TEST-002-07 (test_self_hosted_langfuse_restart_preserves_trace). Version refreeze (Codex CP002D_VERSION_REFREEZE): official compose TEMPLATE source is v4.2.0 (peeled commit 314804b5c68d42bc742505c7b2552298bfe0ca88), but the pinned RUNTIME images are actually 4.1.0 (OCI org.opencontainers.image.version=4.1.0, revision 54f3748a1fe1b6c79eb2aefbfcf7cae8a8b9a412) — Docker Hub langfuse:4 currently publishes only 4.1.0. Loopback-only; v4 events_only mode makes legacy GET /api/public/traces return 404 and GET /api/public/v2/observations require an organization key, so the authoritative read-back evidence is the events store of the OFFICIAL compose's own clickhouse service (docker exec on the local daemon, no external network).",
+  "integration": {
+    "env_switch": "TOFU_CP002D_SELFHOSTED",
+    "env_switch_value": "1",
+    "compose_dir_env": "TOFU_CP002D_COMPOSE_DIR",
+    "base_url_env": "LANGFUSE_BASE_URL",
+    "allowed_hosts": ["127.0.0.1", "localhost"],
+    "health_path": "/api/public/health?failIfDatabaseUnavailable=true",
+    "ready_path": "/api/public/ready"
+  },
+  "expected_trace": {
+    "span_names": ["task", "generation", "compaction"],
+    "span_types": {
+      "task": "SPAN",
+      "generation": "GENERATION",
+      "compaction": "SPAN"
+    },
+    "project_id_env": "LANGFUSE_INIT_PROJECT_ID",
+    "poll_max_wait_s": 90,
+    "poll_interval_s": 3,
+    "restart_ready_max_wait_s": 120,
+    "s3_new_object_poll_max_wait_s": 900,
+    "s3_new_object_poll_interval_s": 15
+  },
+  "named_volumes": [
+    "langfuse_postgres_data",
+    "langfuse_clickhouse_data",
+    "langfuse_clickhouse_logs",
+    "langfuse_minio_data",
+    "langfuse_redis_data"
+  ],
+  "network_classes": {
+    "provider_model": 0,
+    "loopback": "counted",
+    "download": 0,
+    "unknown": 0
+  },
+  "v4_api_limitations": {
+    "legacy_get_api_public_traces": "404 in events_only mode (v4 default)",
+    "get_api_public_v2_observations": "requires an organization key under the v4 permission model"
+  }
+}

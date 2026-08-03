@@ -1,0 +1,124 @@
+{
+  "fixture_version": "free-replay-v1",
+  "cases": [
+    {
+      "case_id": "01a-off-mode",
+      "file": "long-readonly-v1.json",
+      "case": 0,
+      "expected_final_state": "INACTIVE",
+      "expected_markers": 0
+    },
+    {
+      "case_id": "01b-auto-equal",
+      "file": "long-readonly-v1.json",
+      "case": 1,
+      "expected_final_state": "ACTIVE",
+      "expected_markers": 0
+    },
+    {
+      "case_id": "02a-on-l2",
+      "file": "tool-heavy-v1.json",
+      "case": 0,
+      "expected_final_state": "ACTIVE",
+      "expected_markers": 1
+    },
+    {
+      "case_id": "02b-on-l3",
+      "file": "tool-heavy-v1.json",
+      "case": 1,
+      "expected_final_state": "ACTIVE",
+      "expected_markers": 0
+    },
+    {
+      "case_id": "03a-auto-apply",
+      "file": "red-green-v1.json",
+      "case": 0,
+      "expected_final_state": "ACTIVE",
+      "expected_markers": 1
+    },
+    {
+      "case_id": "03b-live-sibling",
+      "file": "red-green-v1.json",
+      "case": 1,
+      "expected_final_state": "DEGRADED",
+      "expected_markers": 0
+    },
+    {
+      "case_id": "04-dispatch-retry-fallback",
+      "file": "retry-fallback-v1.json",
+      "case": 0,
+      "expected_final_state": "ACTIVE",
+      "expected_markers": 0
+    },
+    {
+      "case_id": "05a-cross-task-rehydrate",
+      "file": "cross-task-rehydrate-v1.json",
+      "case": 0,
+      "expected_final_state": "ACTIVE",
+      "expected_markers": 1
+    },
+    {
+      "case_id": "05b-rehydrate-invariant",
+      "file": "cross-task-rehydrate-v1.json",
+      "case": 1,
+      "expected_final_state": "DEGRADED",
+      "expected_markers": 1
+    },
+    {
+      "case_id": "06a-pinned-tool-pair",
+      "file": "pinned-tool-pair-v1.json",
+      "case": 0,
+      "expected_final_state": "ACTIVE",
+      "expected_markers": 1
+    },
+    {
+      "case_id": "06b-pinned-breach-degraded",
+      "file": "pinned-tool-pair-v1.json",
+      "case": 1,
+      "expected_final_state": "DEGRADED",
+      "expected_markers": 0
+    },
+    {
+      "case_id": "07a-rapid-tail-cas",
+      "file": "rapid-tail-cas-v1.json",
+      "case": 0,
+      "expected_final_state": "ACTIVE",
+      "expected_markers": 1
+    },
+    {
+      "case_id": "07b-cas-exhausted",
+      "file": "rapid-tail-cas-v1.json",
+      "case": 1,
+      "expected_final_state": "DEGRADED",
+      "expected_markers": 0
+    },
+    {
+      "case_id": "08a-swarm-negative",
+      "file": "branch-swarm-negative-v1.json",
+      "case": 0,
+      "expected_final_state": "INACTIVE",
+      "expected_markers": 0
+    },
+    {
+      "case_id": "08b-archive-failed",
+      "file": "branch-swarm-negative-v1.json",
+      "case": 1,
+      "expected_final_state": "DEGRADED",
+      "expected_markers": 0
+    },
+    {
+      "case_id": "08c-apply-error",
+      "file": "branch-swarm-negative-v1.json",
+      "case": 2,
+      "expected_final_state": "DEGRADED",
+      "expected_markers": 0
+    },
+    {
+      "case_id": "08d-scope-mismatch",
+      "file": "branch-swarm-negative-v1.json",
+      "case": 3,
+      "expected_final_state": "DEGRADED",
+      "expected_markers": 0
+    }
+  ]
+}
