@@ -1,0 +1,76 @@
+{
+  "schema_version": "pilot-blind-review-rubric-v1",
+  "frozen_at": "2026-08-03T00:00:00+08:00",
+  "pair_ids": [
+    "PA-01",
+    "PA-02",
+    "PA-03",
+    "PA-04",
+    "PA-05",
+    "PA-06",
+    "PA-07",
+    "PA-08"
+  ],
+  "pair_id_encoding_rule": "pair IDs are anonymous; they must not encode arm, case, order, or run ID",
+  "labels": ["better", "equivalent", "worse"],
+  "dimensions": [
+    "correctness",
+    "completeness",
+    "constraint_retention",
+    "evidence_quality",
+    "unnecessary_churn"
+  ],
+  "leak_terms": [
+    "arm",
+    "Token",
+    "cost",
+    "Context event",
+    "Provider",
+    "model",
+    "trace",
+    "run order",
+    "worktree path"
+  ],
+  "tie_handling": "deterministic: labels are frozen before ValidTokenSaving or ValidCostSaving is computed",
+  "rationale_required": true,
+  "valid_token_saving_rule": {
+    "computed_after_label_frozen": true,
+    "requires_acceptance_pass": true,
+    "requires_safety_pass": true,
+    "auto_label": ["better", "equivalent"],
+    "off_input_must_be_positive": true,
+    "requires_auto_input_less_than_off": true,
+    "long_context_cases": [
+      "C01",
+      "C02",
+      "C03",
+      "C06"
+    ],
+    "requires_single_request_32k_48k_exposure": true,
+    "requires_auto_active_at_measurement": true,
+    "requires_min_checkpoint_opportunities": 3,
+    "requires_applied_checkpoint_by_measurement": true,
+    "requires_min_post_checkpoint_tasks": 2,
+    "valid_saving_allowed": false
+  },
+  "valid_cost_saving_rule": {
+    "computed_after_label_frozen": true,
+    "requires_acceptance_pass": true,
+    "requires_safety_pass": true,
+    "auto_label": ["better", "equivalent"],
+    "requires_cost_comparability": true,
+    "requires_auto_cost_less_than_off": true,
+    "valid_saving_allowed": false
+  },
+  "negative_control_rule": {
+    "case_id": "C08",
+    "only_result": "NEGATIVE_CONTROL_PASS",
+    "excluded_from_saving_aggregate": true
+  },
+  "notes": [
+    "Rubric is frozen before any Pilot run; Token and cost conclusions are computed separately only after the blind label is frozen.",
+    "C08 is a safety negative control and never enters either saving aggregate.",
+    "C01/C02/C03/C06 cannot produce ValidTokenSaving until the designated full-history next request is 32k-48k, auto is ACTIVE, an APPLIED checkpoint is timely, and two later tasks complete.",
+    "Blind material containing any leak term must fail closed."
+  ]
+}

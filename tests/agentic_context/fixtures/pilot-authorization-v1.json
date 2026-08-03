@@ -1,0 +1,70 @@
+{
+  "schema_version": "pilot-authorization-v1",
+  "status": "PENDING",
+  "frozen_at": "2026-08-03T00:00:00+08:00",
+  "budget_authorization_id": "a670300f-1019-4fb5-b315-3fa855d9daf9",
+  "six_fields": {
+    "budget_authorization_id": "a670300f-1019-4fb5-b315-3fa855d9daf9",
+    "provider_project_scope": null,
+    "authorized_models": null,
+    "run_ids": [
+      "01ba9d4d-7a63-59b1-a938-439a465c60de",
+      "ddb4ebd2-3a98-567e-bb61-34ff0a347398",
+      "54879f6c-bbab-5822-8a95-60bd451b48b6",
+      "a052752c-8801-51e6-a483-5df90a01658c",
+      "9b66141f-8d23-53af-b1ee-f8a0ead4ff4e",
+      "ad207b76-51a8-5fcd-8ec7-f93f13fdc27b",
+      "98a6e7c3-732d-5da5-a029-fa4a3535770b",
+      "69fec385-090e-5fc4-b205-c876eafc36b6",
+      "058add42-9261-57ac-b267-4e11ef918d97",
+      "3a42e235-8d07-5f49-b527-9c942dca765a",
+      "01b9f7a2-dd44-56af-9f49-8d0a7cf4a80c",
+      "9e205b7c-f4d0-5fed-b609-eed5c54e57cd",
+      "d3df02a7-7004-5366-911f-1a130fbc10eb",
+      "09f238b7-4140-5207-a0c5-1ff2e24ec375",
+      "1e743fa4-7359-5972-9473-56daff31f86a",
+      "e6b775d0-a31d-50d6-87b3-36d6c824c472"
+    ],
+    "cumulative_hard_cap_cny": null,
+    "validity_start": null,
+    "validity_end": null
+  },
+  "hard_cap_derivation": {
+    "currency": null,
+    "exchange_rate_source": null,
+    "exchange_rate_source_hash": null,
+    "derived_cap_cny": null,
+    "cap_within_authorized_cny": null
+  },
+  "cost_envelope": {
+    "status": "PENDING_PROVIDER_SELECTION",
+    "workload_revision": "TASK-003-LONG-CONTEXT-V5",
+    "pricing_snapshot_id": null,
+    "pricing_snapshot_sha256": null,
+    "pricing_snapshot_frozen_at": null,
+    "request_envelope_includes": [
+      "all_staged_tasks",
+      "maximum_outputs",
+      "cache_semantics",
+      "authorized_retry_fallback",
+      "authorized_l2_l3"
+    ],
+    "worst_case_cost_cny": null,
+    "safety_margin_ratio": 0.2,
+    "rounding": "CEIL_TO_CENT",
+    "authorized_cap_cny": null,
+    "absolute_cap_cny": 60.0
+  },
+  "binding": {
+    "provider_hard_limit_proof_hash": null,
+    "user_authorization_document_hash": null,
+    "authorization_id_matches_proof": null
+  },
+  "notes": [
+    "PENDING: no real Provider scope, model set, tokenizer, price snapshot, cost envelope, validity, or hard-limit proof exist yet.",
+    "run_ids are frozen and match pilot-manifest-v1.json exactly; they are not a paid authorization.",
+    "The v5 authorization cap will be ceil_to_cent(worst_case_cost_cny x 1.20) and may not exceed 60 CNY.",
+    "No credential values are present in this fixture.",
+    "This fixture must fail closed (paid dispatch = 0) until every null above is replaced with verified evidence."
+  ]
+}

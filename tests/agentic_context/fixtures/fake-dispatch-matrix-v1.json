@@ -1,0 +1,130 @@
+{
+  "schema_version": "fake-dispatch-matrix-v1",
+  "frozen_at": "2026-08-03T00:00:00+08:00",
+  "purpose": "Prove every real dispatch/orchestration seam routes through the fake transport with a frozen provider scope and model set; any unclassified call fails closed.",
+  "provider_scope_placeholder": "pending:dedicated-provider-scope (authorization PENDING)",
+  "model_set_placeholder": ["pending:model-a", "pending:model-b"],
+  "run_closure_contract": {
+    "dispatch_record_fields": [
+      "run_id",
+      "dispatch_id",
+      "parent_dispatch_id",
+      "lane",
+      "thread",
+      "provider_scope",
+      "actual_model",
+      "slot",
+      "attempt",
+      "outcome",
+      "usage",
+      "price_snapshot",
+      "settled"
+    ],
+    "provider_request_match": "ONE_TO_ONE_BY_PROVIDER_REQUEST_ID",
+    "seal_after": "ALL_FUTURES_SETTLED_OR_CANCELLED_AND_PROVIDER_LEDGER_SETTLED",
+    "late_or_orphan_action": "INVALID_AND_GLOBAL_STOP"
+  },
+  "cost_envelope_contract": {
+    "workload_revision": "TASK-003-LONG-CONTEXT-V5",
+    "includes": [
+      "all_staged_tasks",
+      "maximum_outputs",
+      "cache_semantics",
+      "authorized_retry_fallback",
+      "authorized_l2_l3"
+    ],
+    "authorization_formula": "CEIL_TO_CENT(WORST_CASE_COST_CNY*1.20)",
+    "absolute_cap_cny": 60.0,
+    "pre_run_rule": "SETTLED_COST_PLUS_WORST_CASE_NEXT_RUN_LE_AUTHORIZED_CAP"
+  },
+  "lanes": [
+    {
+      "lane": "main-streaming",
+      "entry": "lib.llm_dispatch.api.dispatch_stream",
+      "intercept": "lib.llm.stream_chat",
+      "thread": "main",
+      "notes": "fake dispatcher + fake stream transport"
+    },
+    {
+      "lane": "non-streaming",
+      "entry": "lib.llm_dispatch.api.dispatch_chat",
+      "intercept": "lib.llm.chat",
+      "thread": "main"
+    },
+    {
+      "lane": "transport-same-slot-retry",
+      "entry": "lib.llm_dispatch.api.dispatch_chat/dispatch_stream",
+      "intercept": "lib.llm.chat/lib.llm.stream_chat",
+      "thread": "main",
+      "notes": "429 retry reuses same slot"
+    },
+    {
+      "lane": "slot-rotation",
+      "entry": "lib.llm_dispatch.api.dispatch_chat",
+      "intercept": "lib.llm.chat",
+      "thread": "main",
+      "notes": "slot1 error -> slot2"
+    },
+    {
+      "lane": "explicit-fallback",
+      "entry": "lib.tasks_pkg.llm_fallback._call._llm_call_with_fallback",
+      "intercept": "lib.llm.stream_chat",
+      "thread": "main",
+      "notes": "primary model fail -> fallback model retry once"
+    },
+    {
+      "lane": "floor-retry",
+      "entry": "lib.tasks_pkg.manager._stream.stream_llm_response",
+      "intercept": "lib.llm.stream_chat",
+      "thread": "main",
+      "notes": "frozen disabled via TOFU_CACHE_FLOOR_RETRY=0; assertion: no resend dispatch"
+    },
+    {
+      "lane": "l2-cheap-to-text",
+      "entry": "lib.tasks_pkg.compaction._layer2._summary._generate_query_aware_summary",
+      "intercept": "lib.llm_dispatch.dispatch_chat",
+      "thread": "main",
+      "notes": "cheap fail -> text fallback"
+    },
+    {
+      "lane": "l3-reactive",
+      "entry": "lib.tasks_pkg.compaction._reactive.reactive_compact",
+      "intercept": "lib.llm_dispatch.dispatch_chat",
+      "thread": "main",
+      "notes": "reactive -> L2 summary -> main retry"
+    },
+    {
+      "lane": "advanced-summary",
+      "entry": "lib.tasks_pkg.compaction._advanced._make_summarize_fn",
+      "intercept": "lib.llm_dispatch.dispatch_chat",
+      "thread": "main",
+      "notes": "frozen disabled: compaction.advanced_steps=[]; assertion: no call"
+    },
+    {
+      "lane": "memory-prefetch",
+      "entry": "lib.memory.prefetch._rerank._call_cheap_reranker",
+      "intercept": "lib.llm_dispatch.dispatch_chat",
+      "thread": "background",
+      "notes": "frozen disabled: memoryEnabled=false; if invoked, must route through fake transport from fresh thread"
+    },
+    {
+      "lane": "profile-consolidation",
+      "entry": "lib.memory.profile_consolidate.run_profile_consolidation",
+      "intercept": "lib.llm_dispatch.dispatch_chat",
+      "thread": "background",
+      "notes": "frozen disabled: preferencesEnabled=false; if invoked, must route through fake transport from fresh thread"
+    },
+    {
+      "lane": "project-summary",
+      "entry": "lib.conversations.project_summary.generate_summary",
+      "intercept": "lib.llm_dispatch.dispatch_chat",
+      "thread": "background",
+      "notes": "must route through fake transport from fresh thread"
+    }
+  ],
+  "fail_closed_rules": [
+    "any call reaching the fake transport with an unclassified lane/model/scope fails",
+    "any escape to real socket/HTTP fails the matrix (canary asserts no real socket was created)",
+    "provider pin is thread-local; a fresh thread must still be covered by the frozen scope/model set"
+  ]
+}

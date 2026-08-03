@@ -1714,3 +1714,21 @@ def test_off_mode_activation_hook_inert():
         # Cleanup stays OUTSIDE the patch scope: invalidate is wired to
         # pytest.fail inside it, so the real function must run here.
         usage_cache.invalidate(conv_id)
+
+
+@pytest.mark.unit
+class TestSchedulerIsolation:
+    """Codex fourth-round: the test bootstrap must not leave a live
+    ``daily-report-scheduler`` thread. A live one writes ``logs/app.log``
+    ~60s after import (``_scheduler_loop`` sleeps 60s then backfills),
+    which breaks the off-byte ``project_state`` fail-closed snapshots."""
+
+    def test_bootstrap_disables_daily_report_scheduler(self):
+        import threading
+        os.environ['TOFU_DISABLE_SCHEDULER'] = '1'
+        from lib.daily_report import scheduler as _sched
+        assert _sched._scheduler_started is False, (
+            'daily-report scheduler started despite TOFU_DISABLE_SCHEDULER=1')
+        names = [t.name for t in threading.enumerate()]
+        assert 'daily-report-scheduler' not in names, (
+            'daily-report-scheduler thread present in the test process')

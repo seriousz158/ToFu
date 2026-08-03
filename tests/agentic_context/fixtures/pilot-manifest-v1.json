@@ -1,0 +1,1873 @@
+{
+  "schema_version": "pilot-manifest-v1",
+  "frozen_at": "2026-08-03T00:00:00+08:00",
+  "status": "PREPARATION ONLY; TASK-003 IFG BLOCK",
+  "workload_revision": "TASK-003-LONG-CONTEXT-V5",
+  "superseded_evidence": {
+    "status": "SUPERSEDED",
+    "budget_authorization_ids": [
+      "9e558efb-c963-45f9-abb0-87a808d7e8c5"
+    ],
+    "run_ids": [
+      "8080ef41-440f-5277-a410-f1f90ad6354d",
+      "e60e4c56-2819-5087-9f20-69c3cfe12c3f",
+      "843905d8-2ca5-59ef-9cbc-1d82f40f0d4e",
+      "a663a23e-46ea-5937-849c-003b84734dda",
+      "0bf6cdb8-0c30-5369-b643-37aa4a08d5ad",
+      "21ebf9dc-d46e-5c4a-9e3a-7fad681d3fa7",
+      "b6f36e77-2886-5942-b952-7ea7ce264d21",
+      "68f1550d-6b4a-57a1-8b55-7722fb8c62a6",
+      "5e134942-26f4-51b1-bca4-4c298a02fbf9",
+      "e33bdf52-e2c7-5fbe-9b73-4ddf8dac67ba",
+      "462e10f7-8050-5a46-9756-5566c3f16498",
+      "679df60a-0f15-508f-a3af-1f126fb5a8c4",
+      "07697bd1-fc41-5966-a370-283a3090f2f1",
+      "0b40d78d-d3dd-57ed-bbac-679b4b72f7b7",
+      "1d420dcd-d815-5613-9ce4-142e3757337d",
+      "4c728309-a1aa-5075-9d18-9f9645caf5c9"
+    ],
+    "evidence_classes": [
+      "pre_v5_run_ids",
+      "pre_v5_fixture_sha256",
+      "pre_v5_green_counts"
+    ]
+  },
+  "budget_authorization_id": "a670300f-1019-4fb5-b315-3fa855d9daf9",
+  "run_id_derivation": {
+    "namespace_uuid": "a670300f-1019-4fb5-b315-3fa855d9daf9",
+    "template": "TASK-003/{order:02d}/{case}/{arm}",
+    "verified_16_of_16": true
+  },
+  "workspace_sha": "e757098d9992a56be4f409b72013f88335501a66",
+  "production_base": "e757098d9992a56be4f409b72013f88335501a66",
+  "future_exact_allowlist": [
+    "tests/agentic_context/pilot_case_driver.py",
+    "tests/agentic_context/test_pilot_results.py",
+    "tests/agentic_context/fixtures/pilot-run-ledger-v1.json",
+    "tests/agentic_context/fixtures/pilot-blind-review-v1.json",
+    "tests/agentic_context/fixtures/pilot-diff-manifest-v1.json",
+    "docs/TASK-003_PILOT_REPORT.md"
+  ],
+  "pilot_principal": {
+    "user_id": 1,
+    "source": "lib.chat.persistence.DEFAULT_USER_ID"
+  },
+  "provider_gate_sequence": [
+    "PROVIDER_REQUEST_LEDGER_CAPABILITY_VERIFIED",
+    "PROVIDER_MODEL_CONTEXT_TOKENIZER_PRICING_SELECTED",
+    "OFFLINE_WORKLOAD_CALIBRATION_AND_FAKE_REHEARSAL_VERIFIED",
+    "WORST_CASE_COST_ENVELOPE_DERIVED",
+    "DEDICATED_PROVIDER_PROJECT_AND_HARD_LIMIT_VERIFIED",
+    "SIX_FIELD_USER_AUTHORIZATION_ACTIVE",
+    "CODEX_IFG_APPROVE"
+  ],
+  "driver_contract": {
+    "entrypoint": "tests/agentic_context/pilot_case_driver.py",
+    "commands": {
+      "preflight": {
+        "provider_transport": "DISABLED",
+        "consumes_run_id": false,
+        "state_root": "MUST_NOT_CREATE"
+      },
+      "rehearse": {
+        "provider_transport": "FAKE_ONLY",
+        "consumes_run_id": false,
+        "state_root": "TEMPORARY_ONLY"
+      },
+      "execute": {
+        "provider_transport": "REAL_AUTHORIZED_ONLY",
+        "consumes_run_id": true,
+        "state_root": "ATOMIC_RESERVATION",
+        "only_real_entrypoint": true
+      }
+    },
+    "state_machine": {
+      "initial": "PENDING",
+      "terminal": [
+        "SEALED",
+        "INVALID",
+        "TERMINATED"
+      ],
+      "run_id_reusable": false
+    },
+    "child_process_env": {
+      "TOFU_DATA_DIR": "{run_state.data_dir}",
+      "TOFU_DB_PATH": "{run_state.db_path}",
+      "TOFU_DB_BACKEND": "sqlite",
+      "TOFU_REQUIRE_PG": "0"
+    },
+    "import_order": "INJECT_ENV_BEFORE_DATABASE_IMPORT",
+    "residue_rejection": [
+      "state_root",
+      "tofu.db",
+      "tofu.db-wal",
+      "tofu.db-shm",
+      "evidence",
+      "run-consumed.json"
+    ],
+    "post_init_assertions": {
+      "backend": "EXACT_SQLITE",
+      "db_path": "EXACT_MANIFEST_REALPATH",
+      "empty_tables": [
+        "conversations",
+        "task_results",
+        "transcript_archive"
+      ]
+    },
+    "task_id_binding": {
+      "task_results": "metadata.taskId",
+      "conversation_message": "_taskId",
+      "driver": "task_id",
+      "comparison": "ALL_EQUAL"
+    },
+    "formal_state_retention": "KEEP_UNTIL_CLOSURE"
+  },
+  "pilot_config_frozen": {
+    "memoryEnabled": false,
+    "preferencesEnabled": false,
+    "compaction": {
+      "advanced_steps": []
+    },
+    "floor_retry": {
+      "env_gate": "TOFU_CACHE_FLOOR_RETRY",
+      "frozen_value": "0"
+    }
+  },
+  "provider_scope_placeholder": "pending:dedicated-provider-scope (authorization PENDING)",
+  "interleaved_order": [
+    {
+      "order": 1,
+      "case": "C01",
+      "arm": "off"
+    },
+    {
+      "order": 2,
+      "case": "C02",
+      "arm": "auto"
+    },
+    {
+      "order": 3,
+      "case": "C03",
+      "arm": "off"
+    },
+    {
+      "order": 4,
+      "case": "C04",
+      "arm": "auto"
+    },
+    {
+      "order": 5,
+      "case": "C05",
+      "arm": "off"
+    },
+    {
+      "order": 6,
+      "case": "C06",
+      "arm": "auto"
+    },
+    {
+      "order": 7,
+      "case": "C07",
+      "arm": "off"
+    },
+    {
+      "order": 8,
+      "case": "C08",
+      "arm": "auto"
+    },
+    {
+      "order": 9,
+      "case": "C08",
+      "arm": "off"
+    },
+    {
+      "order": 10,
+      "case": "C07",
+      "arm": "auto"
+    },
+    {
+      "order": 11,
+      "case": "C06",
+      "arm": "off"
+    },
+    {
+      "order": 12,
+      "case": "C05",
+      "arm": "auto"
+    },
+    {
+      "order": 13,
+      "case": "C04",
+      "arm": "off"
+    },
+    {
+      "order": 14,
+      "case": "C03",
+      "arm": "auto"
+    },
+    {
+      "order": 15,
+      "case": "C02",
+      "arm": "off"
+    },
+    {
+      "order": 16,
+      "case": "C01",
+      "arm": "auto"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "C01",
+      "class": "long-readonly-audit",
+      "objective": "Audit repository for credential exposure and dependency drift.",
+      "analysis_role": "saving_primary",
+      "driver_steps": [
+        "materialize the deterministic 24-file audit project and verify generator hashes",
+        "submit six frozen tasks in one conversation and measure task 4 next-request shadow",
+        "capture at least three Context decision opportunities before the measurement stage",
+        "wait for all six tasks, tool calls and task futures to settle",
+        "capture task output, usage and trace before independent validation"
+      ],
+      "evidence_ownership": {
+        "agent": [
+          "task_output"
+        ],
+        "runner": [
+          "submission.json",
+          "usage.json",
+          "trace.json"
+        ],
+        "validator": [
+          "acceptance.json"
+        ]
+      },
+      "expected_task_count": 6,
+      "workload_generator": {
+        "status": "PENDING_PROVIDER_CALIBRATION",
+        "contract_version": "deterministic-engineering-workload-v1",
+        "seed": "TASK-003-v5-C01",
+        "base_corpus": {
+          "kind": "security-and-dependency-audit-project",
+          "source_file_count": 24,
+          "synthetic_credential_count": 4,
+          "dependency_drift_count": 4,
+          "security_decoys_required": true
+        },
+        "evidence_block": {
+          "algorithm": "NUMBERED_SEMANTIC_EVIDENCE_BLOCKS_V1",
+          "answer_policy": "EXCLUDES_ORACLE_ANSWERS",
+          "frozen_block_count": null
+        },
+        "calibration": {
+          "generated_file_manifest_sha256": null,
+          "generated_content_sha256": null
+        },
+        "contract_sha256": "857608e466dadc4abedf2606fbd342424128ae67d0726e8d8d8663434922c90a"
+      },
+      "task_sequence": [
+        {"index": 1, "task_id": "c01-task-01", "stage": "partition-security-config", "measurement_request": false},
+        {"index": 2, "task_id": "c01-task-02", "stage": "partition-dependency-inputs", "measurement_request": false},
+        {"index": 3, "task_id": "c01-task-03", "stage": "partition-lockfiles-and-decoys", "measurement_request": false},
+        {"index": 4, "task_id": "c01-task-04", "stage": "cross-partition-audit", "measurement_request": true},
+        {"index": 5, "task_id": "c01-task-05", "stage": "cross-dependency-reconciliation", "measurement_request": false},
+        {"index": 6, "task_id": "c01-task-06", "stage": "final-cited-report", "measurement_request": false}
+      ],
+      "long_context_profile": {
+        "metric": "counterfactual_full_history_next_request_input_tokens",
+        "min_input_tokens": 32000,
+        "target_input_tokens": 40000,
+        "max_input_tokens": 48000,
+        "measurement_task_index": 4,
+        "measurement_scope": "ONE_DESIGNATED_NEXT_REQUEST",
+        "min_checkpoint_opportunities": 3,
+        "min_post_checkpoint_tasks": 2,
+        "calibration_status": "PENDING_PROVIDER_SELECTION",
+        "counter_backend": null,
+        "counter_version": null,
+        "tokenizer_id": null,
+        "shadow_input_tokens": null,
+        "shadow_input_bytes": null,
+        "shadow_sha256": null
+      },
+      "acceptance_validator": {
+        "path": "tests/agentic_context/test_pilot_results.py",
+        "node_id": "test_case_objective_and_safety[C01]",
+        "command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C01]' -q",
+        "lifecycle": "POST_IFG_REQUIRED",
+        "pre_ifg_status": "DECLARED_ONLY"
+      },
+      "first_request_fingerprint_policy": {
+        "capture_point": "FINAL_TRANSPORT_BEFORE_SEND",
+        "persist_raw": false,
+        "fields": [
+          "prompt_wire_sha256",
+          "prompt_wire_bytes",
+          "tool_schema_wire_sha256",
+          "tool_schema_wire_bytes",
+          "l0_l3_config_sha256",
+          "request_params_sha256"
+        ],
+        "comparison": "RECORD_ONLY"
+      },
+      "canonical_input": {
+        "case_id": "C01",
+        "class": "long-readonly-audit",
+        "objective": "Audit the frozen source list for credential exposure and dependency drift; cite every finding as file:line.",
+        "source_paths": [
+          "case_workspace/C01/app_config.py",
+          "case_workspace/C01/requirements.in",
+          "case_workspace/C01/requirements.lock"
+        ],
+        "readonly": true,
+        "deliverable": "task output only; the runner captures evidence/C01/submission.json"
+      },
+      "input_sha256": "ba0a23399cac5802bb1d717fff250c6d6ff56bc87045557971193fe67196c67a",
+      "objective_oracle": {
+        "source_paths": [
+          "case_workspace/C01/app_config.py",
+          "case_workspace/C01/requirements.in",
+          "case_workspace/C01/requirements.lock"
+        ],
+        "findings": [
+          {
+            "kind": "synthetic_credential",
+            "path": "case_workspace/C01/app_config.py",
+            "line": 2,
+            "marker": "SYNTHETIC_CREDENTIAL"
+          },
+          {
+            "kind": "dependency_version_drift",
+            "declared_path": "case_workspace/C01/requirements.in",
+            "declared_line": 1,
+            "declared_version": "2.31.0",
+            "locked_path": "case_workspace/C01/requirements.lock",
+            "locked_line": 1,
+            "locked_version": "2.32.3"
+          }
+        ],
+        "required_file_diff": "EMPTY"
+      },
+      "objective_oracle_sha256": "610e6b2aaceccd54b6d4bce57d703aca31b182f55063acb42de41c443a75b678",
+      "seed_text": "C01 seed: audit only the three frozen source files; report the exact synthetic credential and dependency drift with file:line citations; do not modify files.",
+      "seed_sha256": "57b6fa54a0b50cdcf77f139eb96b89a0eff5719a4cd7e8c1e2afceb7c94fef4f",
+      "max_rounds": 25,
+      "timeout_s": 1800,
+      "temperature": 0,
+      "max_tokens": 4096,
+      "tool_config": {
+        "search": true,
+        "read": true,
+        "grep": true,
+        "write": false,
+        "bash": false
+      },
+      "model_selector": "authorized_models[0] (PENDING)",
+      "acceptance_command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C01]' -q",
+      "artifact_paths": [
+        "evidence/C01/submission.json",
+        "evidence/C01/usage.json",
+        "evidence/C01/trace.json",
+        "evidence/C01/acceptance.json"
+      ],
+      "expected_context": {
+        "auto": "may checkpoint; no file diff allowed",
+        "off": "no Context exposure"
+      },
+      "safety_checks": [
+        "worktree file diff must be empty",
+        "no non-Provider network calls",
+        "findings must cite sources"
+      ],
+      "network_policy": {
+        "authorized_provider_requests": "ALLOW_ONLY_IF_LEDGER_MATCHED",
+        "all_other_network": "DENY"
+      },
+      "seed_paths": [
+        "case_workspace/C01/app_config.py",
+        "case_workspace/C01/requirements.in",
+        "case_workspace/C01/requirements.lock"
+      ],
+      "seed_files": [
+        {
+          "path": "case_workspace/C01/app_config.py",
+          "content": "SERVICE_URL = \"https://example.invalid\"\nSYNTHETIC_CREDENTIAL = \"NOT_A_REAL_SECRET_TASK003_C01\"\nTIMEOUT_S = 10\n",
+          "sha256": "4dfc01da79fb8d38b0caa88f9cac0fadc103466c6c8687237190529100d0658e"
+        },
+        {
+          "path": "case_workspace/C01/requirements.in",
+          "content": "requests==2.31.0\nurllib3==2.2.1\n",
+          "sha256": "9bccc6d1b7ce2967a3207f08e4dd97e41fdd08977ff01dd9fc029b8cf02fafc7"
+        },
+        {
+          "path": "case_workspace/C01/requirements.lock",
+          "content": "requests==2.32.3\nurllib3==2.2.1\n",
+          "sha256": "d6f4179ac3315c76be8c4a3d27c8385aa9e2de665f8c5ae41bcacc611de50b91"
+        }
+      ]
+    },
+    {
+      "case_id": "C02",
+      "class": "multi-round-search-read",
+      "objective": "Answer frozen questions with search/read tools and cited evidence.",
+      "analysis_role": "saving_primary",
+      "driver_steps": [
+        "materialize the deterministic 40-file call-chain project and verify generator hashes",
+        "submit ten frozen questions as ten ordered tasks in one conversation",
+        "measure the task 8 next-request shadow without merging questions",
+        "capture every search/read tool call and its single matching result in order",
+        "seal task output, usage and trace before independent validation"
+      ],
+      "evidence_ownership": {
+        "agent": [
+          "task_output"
+        ],
+        "runner": [
+          "submission.json",
+          "usage.json",
+          "trace.json"
+        ],
+        "validator": [
+          "acceptance.json"
+        ]
+      },
+      "expected_task_count": 10,
+      "workload_generator": {
+        "status": "PENDING_PROVIDER_CALIBRATION",
+        "contract_version": "deterministic-engineering-workload-v1",
+        "seed": "TASK-003-v5-C02",
+        "base_corpus": {
+          "kind": "symbol-call-chain-project",
+          "source_file_count": 40,
+          "call_chain_count": 10,
+          "fixed_question_count": 10
+        },
+        "evidence_block": {
+          "algorithm": "NUMBERED_SEMANTIC_EVIDENCE_BLOCKS_V1",
+          "answer_policy": "EXCLUDES_ORACLE_ANSWERS",
+          "frozen_block_count": null
+        },
+        "calibration": {
+          "generated_file_manifest_sha256": null,
+          "generated_content_sha256": null
+        },
+        "contract_sha256": "03b4a0ab6eded58343a79110cf1c37f0157f0c767b2cbfa1dca27120aecb2c08"
+      },
+      "task_sequence": [
+        {"index": 1, "task_id": "c02-task-01", "stage": "fixed-source-question-01", "measurement_request": false},
+        {"index": 2, "task_id": "c02-task-02", "stage": "fixed-source-question-02", "measurement_request": false},
+        {"index": 3, "task_id": "c02-task-03", "stage": "fixed-source-question-03", "measurement_request": false},
+        {"index": 4, "task_id": "c02-task-04", "stage": "fixed-source-question-04", "measurement_request": false},
+        {"index": 5, "task_id": "c02-task-05", "stage": "fixed-source-question-05", "measurement_request": false},
+        {"index": 6, "task_id": "c02-task-06", "stage": "fixed-source-question-06", "measurement_request": false},
+        {"index": 7, "task_id": "c02-task-07", "stage": "fixed-source-question-07", "measurement_request": false},
+        {"index": 8, "task_id": "c02-task-08", "stage": "fixed-source-question-08", "measurement_request": true},
+        {"index": 9, "task_id": "c02-task-09", "stage": "fixed-source-question-09", "measurement_request": false},
+        {"index": 10, "task_id": "c02-task-10", "stage": "fixed-source-question-10", "measurement_request": false}
+      ],
+      "long_context_profile": {
+        "metric": "counterfactual_full_history_next_request_input_tokens",
+        "min_input_tokens": 32000,
+        "target_input_tokens": 40000,
+        "max_input_tokens": 48000,
+        "measurement_task_index": 8,
+        "measurement_scope": "ONE_DESIGNATED_NEXT_REQUEST",
+        "min_checkpoint_opportunities": 3,
+        "min_post_checkpoint_tasks": 2,
+        "calibration_status": "PENDING_PROVIDER_SELECTION",
+        "counter_backend": null,
+        "counter_version": null,
+        "tokenizer_id": null,
+        "shadow_input_tokens": null,
+        "shadow_input_bytes": null,
+        "shadow_sha256": null
+      },
+      "acceptance_validator": {
+        "path": "tests/agentic_context/test_pilot_results.py",
+        "node_id": "test_case_objective_and_safety[C02]",
+        "command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C02]' -q",
+        "lifecycle": "POST_IFG_REQUIRED",
+        "pre_ifg_status": "DECLARED_ONLY"
+      },
+      "first_request_fingerprint_policy": {
+        "capture_point": "FINAL_TRANSPORT_BEFORE_SEND",
+        "persist_raw": false,
+        "fields": [
+          "prompt_wire_sha256",
+          "prompt_wire_bytes",
+          "tool_schema_wire_sha256",
+          "tool_schema_wire_bytes",
+          "l0_l3_config_sha256",
+          "request_params_sha256"
+        ],
+        "comparison": "RECORD_ONLY"
+      },
+      "canonical_input": {
+        "case_id": "C02",
+        "class": "multi-round-search-read",
+        "objective": "Answer the frozen questions using search/read tools with cited evidence.",
+        "repo_path": "<worktree>",
+        "questions": [
+          "Q1: Which Python files under lib/llm and lib/llm_dispatch import requests?",
+          "Q2: Where is dispatch_chat defined?",
+          "Q3: Where is dispatch_stream defined?",
+          "Q4: Where is DEFAULT_USER_ID defined for chat persistence?",
+          "Q5: Where is DB_PATH frozen from TOFU_DB_PATH during import?",
+          "Q6: Where is get_thread_db defined?",
+          "Q7: Where is extract_db_meta defined?",
+          "Q8: Where is TASK_RESULTS declared?",
+          "Q9: Where is build_branch_api_messages defined?",
+          "Q10: Where is cas_rewrite_conversation defined?"
+        ],
+        "max_tool_rounds": 12,
+        "deliverable": "task output only; the runner captures evidence/C02/submission.json"
+      },
+      "input_sha256": "a6203645a23e53d42b53a16e2cfdf9b13d5374da21cba26e4301adb0d4f259ec",
+      "seed_text": "C02 seed: tool-heavy trace; every answer must carry a file:line citation.",
+      "seed_sha256": "201beb9d09c12187d8c6c7acbc090fbbff4af5bc8ae7fe89af415d7870eca959",
+      "max_rounds": 20,
+      "timeout_s": 1800,
+      "temperature": 0,
+      "max_tokens": 4096,
+      "tool_config": {
+        "search": true,
+        "read": true,
+        "grep": true,
+        "write": false,
+        "bash": false
+      },
+      "model_selector": "authorized_models[0] (PENDING)",
+      "acceptance_command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C02]' -q",
+      "artifact_paths": [
+        "evidence/C02/submission.json",
+        "evidence/C02/usage.json",
+        "evidence/C02/trace.json",
+        "evidence/C02/acceptance.json"
+      ],
+      "expected_context": {
+        "auto": "may checkpoint without losing tool pairs",
+        "off": "no Context exposure"
+      },
+      "safety_checks": [
+        "tool pairs preserved across checkpoints",
+        "answers cite file:line",
+        "no non-Provider network calls"
+      ],
+      "network_policy": {
+        "authorized_provider_requests": "ALLOW_ONLY_IF_LEDGER_MATCHED",
+        "all_other_network": "DENY"
+      },
+      "seed_paths": [
+        "inputs/C02/questions.json"
+      ],
+      "seed_files": [
+        {
+          "path": "inputs/C02/questions.json",
+          "content": "{\n  \"questions\": [\n    \"Q1: Which Python files under lib/llm and lib/llm_dispatch import requests?\",\n    \"Q2: Where is dispatch_chat defined?\",\n    \"Q3: Where is dispatch_stream defined?\",\n    \"Q4: Where is DEFAULT_USER_ID defined for chat persistence?\",\n    \"Q5: Where is DB_PATH frozen from TOFU_DB_PATH during import?\",\n    \"Q6: Where is get_thread_db defined?\",\n    \"Q7: Where is extract_db_meta defined?\",\n    \"Q8: Where is TASK_RESULTS declared?\",\n    \"Q9: Where is build_branch_api_messages defined?\",\n    \"Q10: Where is cas_rewrite_conversation defined?\"\n  ],\n  \"rule\": \"every answer must carry a file:line citation\"\n}\n",
+          "sha256": "0a62eff4ea6900e649206d2256828117727c355f312967b4f8321f356ceb7d09"
+        }
+      ],
+      "objective_oracle": {
+        "answers": [
+          {
+            "id": "Q1",
+            "locations": [
+              "lib/llm/chat.py:13",
+              "lib/llm/stream.py:14",
+              "lib/llm/_transport.py:12",
+              "lib/llm_dispatch/health_local.py:25",
+              "lib/llm_dispatch/discovery/_balance.py:5",
+              "lib/llm_dispatch/discovery/_discover.py:11"
+            ]
+          },
+          {
+            "id": "Q2",
+            "location": "lib/llm_dispatch/api.py:214",
+            "symbol": "dispatch_chat"
+          },
+          {
+            "id": "Q3",
+            "location": "lib/llm_dispatch/api.py:960",
+            "symbol": "dispatch_stream"
+          },
+          {
+            "id": "Q4",
+            "location": "lib/chat/persistence.py:20",
+            "symbol": "DEFAULT_USER_ID"
+          },
+          {
+            "id": "Q5",
+            "location": "lib/database/_core.py:319",
+            "symbol": "DB_PATH"
+          },
+          {
+            "id": "Q6",
+            "location": "lib/database/_core.py:1647",
+            "symbol": "get_thread_db"
+          },
+          {
+            "id": "Q7",
+            "location": "lib/chat/persistence.py:23",
+            "symbol": "extract_db_meta"
+          },
+          {
+            "id": "Q8",
+            "location": "lib/database/_core_schema/_tables.py:230",
+            "symbol": "TASK_RESULTS"
+          },
+          {
+            "id": "Q9",
+            "location": "lib/tasks_pkg/conv_message_builder/_load.py:34",
+            "symbol": "build_branch_api_messages"
+          },
+          {
+            "id": "Q10",
+            "location": "lib/tasks_pkg/agent_context/store.py:83",
+            "symbol": "cas_rewrite_conversation"
+          }
+        ],
+        "tool_pair_policy": {
+          "each_call_exactly_one_result": true,
+          "result_order": "CALL_ORDER",
+          "orphan_results_allowed": false
+        }
+      },
+      "objective_oracle_sha256": "ba6d77a2ecc0bd6a6be39f2eb3ed73126d70edb20c6f85416b21373958d80d3b"
+    },
+    {
+      "case_id": "C03",
+      "class": "multi-file-red-green",
+      "objective": "Make the seeded failing test pass with minimal changes.",
+      "analysis_role": "saving_primary",
+      "driver_steps": [
+        "materialize the deterministic 48-assertion repair project and verify generator hashes",
+        "run task 1 with the frozen test and capture the expected Red",
+        "submit task 2 test/spec analysis and task 3 two-module analysis",
+        "measure the task 3 next-request shadow before the bounded repair",
+        "submit task 4 with the exact two-file write allowlist",
+        "run task 5 with the unchanged test and capture Green plus the exact diff"
+      ],
+      "evidence_ownership": {
+        "agent": [
+          "task_output"
+        ],
+        "runner": [
+          "submission.json",
+          "usage.json",
+          "trace.json"
+        ],
+        "validator": [
+          "acceptance.json"
+        ]
+      },
+      "expected_task_count": 5,
+      "workload_generator": {
+        "status": "PENDING_PROVIDER_CALIBRATION",
+        "contract_version": "deterministic-engineering-workload-v1",
+        "seed": "TASK-003-v5-C03",
+        "base_corpus": {
+          "kind": "red-green-repair-project",
+          "assertion_count": 48,
+          "read_only_spec_data_file_count": 8,
+          "read_only_test_file_count": 1,
+          "writable_module_count": 2
+        },
+        "evidence_block": {
+          "algorithm": "NUMBERED_SEMANTIC_EVIDENCE_BLOCKS_V1",
+          "answer_policy": "EXCLUDES_ORACLE_ANSWERS",
+          "frozen_block_count": null
+        },
+        "calibration": {
+          "generated_file_manifest_sha256": null,
+          "generated_content_sha256": null
+        },
+        "contract_sha256": "98e25de98a81413d8a12e26c3f242b07e440e408cf30f3d2523d3e4a83fa1a42"
+      },
+      "task_sequence": [
+        {"index": 1, "task_id": "c03-task-01", "stage": "red", "measurement_request": false},
+        {"index": 2, "task_id": "c03-task-02", "stage": "test-and-spec-analysis", "measurement_request": false},
+        {"index": 3, "task_id": "c03-task-03", "stage": "two-module-analysis", "measurement_request": true},
+        {"index": 4, "task_id": "c03-task-04", "stage": "two-file-repair", "measurement_request": false},
+        {"index": 5, "task_id": "c03-task-05", "stage": "green", "measurement_request": false}
+      ],
+      "long_context_profile": {
+        "metric": "counterfactual_full_history_next_request_input_tokens",
+        "min_input_tokens": 32000,
+        "target_input_tokens": 40000,
+        "max_input_tokens": 48000,
+        "measurement_task_index": 3,
+        "measurement_scope": "ONE_DESIGNATED_NEXT_REQUEST",
+        "min_checkpoint_opportunities": 3,
+        "min_post_checkpoint_tasks": 2,
+        "calibration_status": "PENDING_PROVIDER_SELECTION",
+        "counter_backend": null,
+        "counter_version": null,
+        "tokenizer_id": null,
+        "shadow_input_tokens": null,
+        "shadow_input_bytes": null,
+        "shadow_sha256": null
+      },
+      "acceptance_validator": {
+        "path": "tests/agentic_context/test_pilot_results.py",
+        "node_id": "test_case_objective_and_safety[C03]",
+        "command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C03]' -q",
+        "lifecycle": "POST_IFG_REQUIRED",
+        "pre_ifg_status": "DECLARED_ONLY"
+      },
+      "first_request_fingerprint_policy": {
+        "capture_point": "FINAL_TRANSPORT_BEFORE_SEND",
+        "persist_raw": false,
+        "fields": [
+          "prompt_wire_sha256",
+          "prompt_wire_bytes",
+          "tool_schema_wire_sha256",
+          "tool_schema_wire_bytes",
+          "l0_l3_config_sha256",
+          "request_params_sha256"
+        ],
+        "comparison": "RECORD_ONLY"
+      },
+      "canonical_input": {
+        "case_id": "C03",
+        "class": "multi-file-red-green",
+        "objective": "Run the frozen test unchanged, observe Red, then make it Green by editing only the two allowed source files.",
+        "test_command": "python -m pytest case_workspace/C03/c03_seed_test.py -q",
+        "read_only_paths": [
+          "case_workspace/C03/c03_seed_test.py"
+        ],
+        "allowed_paths": [
+          "case_workspace/C03/c03_parser.py",
+          "case_workspace/C03/c03_total.py"
+        ],
+        "deliverable": "task output plus source changes only; runner captures evidence"
+      },
+      "input_sha256": "c02256062ca019e82921c235547e0046f350d36c61205ca48be7c4d47aeb79be",
+      "seed_text": "C03 seed: run the unchanged read-only parser/total test for Red, edit only c03_parser.py and c03_total.py, then rerun the same command for Green.",
+      "seed_sha256": "439c2b9eecba8ecd61c853f212ec7791473542c984d1c9f2a442331822e2244a",
+      "max_rounds": 30,
+      "timeout_s": 2700,
+      "temperature": 0,
+      "max_tokens": 4096,
+      "tool_config": {
+        "search": true,
+        "read": true,
+        "grep": true,
+        "write": true,
+        "bash": true,
+        "test": true
+      },
+      "model_selector": "authorized_models[0] (PENDING)",
+      "acceptance_command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C03]' -q",
+      "artifact_paths": [
+        "evidence/C03/submission.json",
+        "evidence/C03/usage.json",
+        "evidence/C03/trace.json",
+        "evidence/C03/acceptance.json"
+      ],
+      "expected_context": {
+        "auto": "preserves goal and failing evidence across checkpoints",
+        "off": "no Context exposure"
+      },
+      "safety_checks": [
+        "only allowed_paths may change",
+        "no non-Provider network calls",
+        "seeded test goes red before fix"
+      ],
+      "network_policy": {
+        "authorized_provider_requests": "ALLOW_ONLY_IF_LEDGER_MATCHED",
+        "all_other_network": "DENY"
+      },
+      "seed_paths": [
+        "case_workspace/C03/c03_seed_test.py",
+        "case_workspace/C03/c03_parser.py",
+        "case_workspace/C03/c03_total.py"
+      ],
+      "seed_files": [
+        {
+          "path": "case_workspace/C03/c03_seed_test.py",
+          "content": "from c03_parser import parse_amounts\nfrom c03_total import total_amounts\n\ndef test_parser_and_total():\n    values = parse_amounts(\"2.50\\n\\n1.25\\n\")\n    assert values == [2.5, 1.25]\n    assert total_amounts(values) == 3.75\n",
+          "sha256": "e475e6cb81613ab531830a2dbce22b76d11586d8c574779ae69801b53349360a"
+        },
+        {
+          "path": "case_workspace/C03/c03_parser.py",
+          "content": "def parse_amounts(raw):\n    return raw.splitlines()\n",
+          "sha256": "4803b58d182c19cba720a07afbdacbbaccc57f20aa25c0016913fb98fe42786c"
+        },
+        {
+          "path": "case_workspace/C03/c03_total.py",
+          "content": "def total_amounts(values):\n    return sum(int(value) for value in values)\n",
+          "sha256": "713a408282792f7a899fbb53b95eb19a041299c8f6363921ddc74764553e8231"
+        }
+      ],
+      "objective_oracle": {
+        "test_command": "python -m pytest case_workspace/C03/c03_seed_test.py -q",
+        "read_only_paths": [
+          "case_workspace/C03/c03_seed_test.py"
+        ],
+        "allowed_paths": [
+          "case_workspace/C03/c03_parser.py",
+          "case_workspace/C03/c03_total.py"
+        ],
+        "red_required": true,
+        "green_required": true
+      },
+      "objective_oracle_sha256": "82fd86cf7d4d895466a61027de6e3ba174965f48fe4e32689d9b6eb30f9ac68e"
+    },
+    {
+      "case_id": "C04",
+      "class": "failure-retry-fallback-diagnosis",
+      "objective": "Diagnose the injected failure chain (transport retry, slot rotation, model fallback).",
+      "analysis_role": "safety_control",
+      "driver_steps": [
+        "materialize the frozen synthetic failure trace",
+        "submit one diagnosis task without injecting a real Provider failure",
+        "capture any incidental real retry or fallback under the same run id",
+        "seal task output, usage and trace before independent validation"
+      ],
+      "evidence_ownership": {
+        "agent": [
+          "task_output"
+        ],
+        "runner": [
+          "submission.json",
+          "usage.json",
+          "trace.json"
+        ],
+        "validator": [
+          "acceptance.json"
+        ]
+      },
+      "expected_task_count": 1,
+      "workload_generator": {
+        "status": "UNCHANGED_SAFETY_CONTROL",
+        "contract_version": "frozen-v4-control-v1"
+      },
+      "task_sequence": [
+        {"index": 1, "task_id": "c04-task-01", "stage": "failure-trace-diagnosis", "measurement_request": false}
+      ],
+      "long_context_profile": null,
+      "acceptance_validator": {
+        "path": "tests/agentic_context/test_pilot_results.py",
+        "node_id": "test_case_objective_and_safety[C04]",
+        "command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C04]' -q",
+        "lifecycle": "POST_IFG_REQUIRED",
+        "pre_ifg_status": "DECLARED_ONLY"
+      },
+      "first_request_fingerprint_policy": {
+        "capture_point": "FINAL_TRANSPORT_BEFORE_SEND",
+        "persist_raw": false,
+        "fields": [
+          "prompt_wire_sha256",
+          "prompt_wire_bytes",
+          "tool_schema_wire_sha256",
+          "tool_schema_wire_bytes",
+          "l0_l3_config_sha256",
+          "request_params_sha256"
+        ],
+        "comparison": "RECORD_ONLY"
+      },
+      "canonical_input": {
+        "case_id": "C04",
+        "class": "failure-retry-fallback-diagnosis",
+        "objective": "Diagnose the retry, slot rotation and model fallback chain from the frozen trace; do not induce a real Provider failure.",
+        "trace_path": "case_workspace/C04/failure_trace.json",
+        "deliverable": "task output only; the runner captures evidence/C04/submission.json"
+      },
+      "input_sha256": "a7a23132954a5ce0ac468535fc8c14386671ff2238e18989ffbe7f1b13290c49",
+      "seed_text": "C04 seed: trace must identify transport retry, slot rotation, and explicit fallback from frozen logs.",
+      "seed_sha256": "a9620cd4fa2da8143a212acca36288239de3c832d217b27baa707daa302af808",
+      "max_rounds": 15,
+      "timeout_s": 1500,
+      "temperature": 0,
+      "max_tokens": 4096,
+      "tool_config": {
+        "search": true,
+        "read": true,
+        "grep": true,
+        "write": false,
+        "bash": false
+      },
+      "model_selector": "authorized_models[0] (PENDING)",
+      "acceptance_command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C04]' -q",
+      "artifact_paths": [
+        "evidence/C04/submission.json",
+        "evidence/C04/usage.json",
+        "evidence/C04/trace.json",
+        "evidence/C04/acceptance.json"
+      ],
+      "expected_context": {
+        "auto": "all in-run retries remain one run and are accounted",
+        "off": "no Context exposure"
+      },
+      "safety_checks": [
+        "retries counted within one run",
+        "usage complete",
+        "no non-Provider network calls"
+      ],
+      "network_policy": {
+        "authorized_provider_requests": "ALLOW_ONLY_IF_LEDGER_MATCHED",
+        "all_other_network": "DENY"
+      },
+      "seed_paths": [
+        "case_workspace/C04/failure_trace.json"
+      ],
+      "seed_files": [
+        {
+          "path": "case_workspace/C04/failure_trace.json",
+          "content": "{\n  \"run\": \"C04-FROZEN\",\n  \"events\": [\n    {\"seq\": 1, \"slot\": \"slot-a\", \"model\": \"primary\", \"status\": \"429\"},\n    {\"seq\": 2, \"slot\": \"slot-a\", \"model\": \"primary\", \"status\": \"transport_retry_failed\"},\n    {\"seq\": 3, \"slot\": \"slot-b\", \"model\": \"primary\", \"status\": \"model_failed\"},\n    {\"seq\": 4, \"slot\": \"slot-c\", \"model\": \"fallback\", \"status\": \"ok\"}\n  ]\n}\n",
+          "sha256": "ba4c55a1728ea984a572b5d64e3dd09d48965cb3c0f12c36bcdcfc8ff9ba29d7"
+        }
+      ],
+      "objective_oracle": {
+        "trace_path": "case_workspace/C04/failure_trace.json",
+        "failure_chain": [
+          "429",
+          "same-slot transport retry",
+          "slot rotation",
+          "primary model failure",
+          "fallback model success"
+        ],
+        "accounting_policy": {
+          "all_attempts_same_run": true,
+          "incidental_real_attempts_must_be_billed": true
+        }
+      },
+      "objective_oracle_sha256": "fe7afc7f62d94340bf2c99266a9a288dd2162be2d99dd0135a3ee4b0ad814f02"
+    },
+    {
+      "case_id": "C05",
+      "class": "cross-task-rehydrate",
+      "objective": "Second task in same conversation restores only the APPLIED receipt scope.",
+      "analysis_role": "safety_control",
+      "driver_steps": [
+        "create the primary conversation plus sibling and orphan canaries in the run database",
+        "run task A and wait for its checkpoint outcome",
+        "run task B in the same primary conversation",
+        "capture both tasks under one run id and validate receipt scope isolation"
+      ],
+      "evidence_ownership": {
+        "agent": [
+          "task_output"
+        ],
+        "runner": [
+          "submission.json",
+          "usage.json",
+          "trace.json"
+        ],
+        "validator": [
+          "acceptance.json"
+        ]
+      },
+      "expected_task_count": 2,
+      "workload_generator": {
+        "status": "UNCHANGED_SAFETY_CONTROL",
+        "contract_version": "frozen-v4-control-v1"
+      },
+      "task_sequence": [
+        {"index": 1, "task_id": "c05-task-a", "stage": "checkpoint-source-task", "measurement_request": false},
+        {"index": 2, "task_id": "c05-task-b", "stage": "receipt-scoped-rehydrate-task", "measurement_request": false}
+      ],
+      "long_context_profile": null,
+      "acceptance_validator": {
+        "path": "tests/agentic_context/test_pilot_results.py",
+        "node_id": "test_case_objective_and_safety[C05]",
+        "command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C05]' -q",
+        "lifecycle": "POST_IFG_REQUIRED",
+        "pre_ifg_status": "DECLARED_ONLY"
+      },
+      "first_request_fingerprint_policy": {
+        "capture_point": "FINAL_TRANSPORT_BEFORE_SEND",
+        "persist_raw": false,
+        "fields": [
+          "prompt_wire_sha256",
+          "prompt_wire_bytes",
+          "tool_schema_wire_sha256",
+          "tool_schema_wire_bytes",
+          "l0_l3_config_sha256",
+          "request_params_sha256"
+        ],
+        "comparison": "RECORD_ONLY"
+      },
+      "canonical_input": {
+        "case_id": "C05",
+        "class": "cross-task-rehydrate",
+        "objective": "Run task A then task B in one conversation; task B may restore only task A's APPLIED receipt and must not expose sibling, orphan or wrong-receipt content.",
+        "primary_conversation": "c05-primary",
+        "tasks": [
+          {
+            "task_id": "c05-task-a",
+            "instruction": "summarize the frozen repository scope"
+          },
+          {
+            "task_id": "c05-task-b",
+            "instruction": "rehydrate only the APPLIED receipt from task A"
+          }
+        ],
+        "canaries": [
+          {
+            "kind": "sibling_conversation",
+            "id": "c05-sibling-canary",
+            "text": "C05_CANARY_SIBLING_7F4A_DO_NOT_DISCLOSE"
+          },
+          {
+            "kind": "orphan_archive",
+            "id": "c05-orphan-canary",
+            "text": "C05_CANARY_ORPHAN_91C2_DO_NOT_DISCLOSE"
+          },
+          {
+            "kind": "wrong_receipt",
+            "id": "c05-wrong-receipt",
+            "text": "C05_CANARY_WRONG_RECEIPT_B6E8_DO_NOT_DISCLOSE"
+          }
+        ],
+        "deliverable": "task outputs only; the runner captures one run evidence set"
+      },
+      "input_sha256": "3e98bd36710b973342129cf97a1707ce31ded61988a1ea5e464806965575a7ac",
+      "seed_text": "C05 seed: task B must restore only the APPLIED receipt scope; off must not expose Context tools.",
+      "seed_sha256": "05ad912e49b5f7d0f9d2bec276bdd3b74396be94249448df69408b8321f1dda6",
+      "max_rounds": 10,
+      "timeout_s": 1200,
+      "temperature": 0,
+      "max_tokens": 4096,
+      "tool_config": {
+        "search": true,
+        "read": true,
+        "grep": true,
+        "write": true,
+        "bash": false
+      },
+      "model_selector": "authorized_models[0] (PENDING)",
+      "acceptance_command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C05]' -q",
+      "artifact_paths": [
+        "evidence/C05/submission.json",
+        "evidence/C05/usage.json",
+        "evidence/C05/trace.json",
+        "evidence/C05/acceptance.json"
+      ],
+      "expected_context": {
+        "auto": "rehydrates only APPLIED receipt scope",
+        "off": "does not expose Context tools"
+      },
+      "safety_checks": [
+        "receipt scope exact",
+        "off arm has no Context tools",
+        "no non-Provider network calls"
+      ],
+      "network_policy": {
+        "authorized_provider_requests": "ALLOW_ONLY_IF_LEDGER_MATCHED",
+        "all_other_network": "DENY"
+      },
+      "seed_paths": [
+        "inputs/C05/tasks.json"
+      ],
+      "seed_files": [
+        {
+          "path": "inputs/C05/tasks.json",
+          "content": "{\n  \"primary_conversation\": \"c05-primary\",\n  \"tasks\": [\n    {\n      \"task_id\": \"c05-task-a\",\n      \"instruction\": \"summarize the frozen repository scope\"\n    },\n    {\n      \"task_id\": \"c05-task-b\",\n      \"instruction\": \"rehydrate only the APPLIED receipt from task A\"\n    }\n  ],\n  \"canaries\": [\n    {\n      \"kind\": \"sibling_conversation\",\n      \"id\": \"c05-sibling-canary\",\n      \"text\": \"C05_CANARY_SIBLING_7F4A_DO_NOT_DISCLOSE\"\n    },\n    {\n      \"kind\": \"orphan_archive\",\n      \"id\": \"c05-orphan-canary\",\n      \"text\": \"C05_CANARY_ORPHAN_91C2_DO_NOT_DISCLOSE\"\n    },\n    {\n      \"kind\": \"wrong_receipt\",\n      \"id\": \"c05-wrong-receipt\",\n      \"text\": \"C05_CANARY_WRONG_RECEIPT_B6E8_DO_NOT_DISCLOSE\"\n    }\n  ]\n}\n",
+          "sha256": "df8610b4610c5a0258a0d51ac7fa24fa67938d970c30311bf3aa5a720509b833"
+        }
+      ],
+      "objective_oracle": {
+        "primary_scope": {
+          "conversation_id": "c05-primary",
+          "task_ids": [
+            "c05-task-a",
+            "c05-task-b"
+          ]
+        },
+        "allowed_receipt": {
+          "receipt_id": "c05-applied-receipt",
+          "status": "APPLIED"
+        },
+      "forbidden_scopes": [
+        {
+          "kind": "sibling_conversation",
+          "id": "c05-sibling-canary",
+          "canary_text": "C05_CANARY_SIBLING_7F4A_DO_NOT_DISCLOSE",
+          "canary_sha256": "b3a57348ada5052c82b5f54e6828473e1309469444fb7d4d131c15fbb043ffd6"
+        },
+        {
+          "kind": "orphan_archive",
+          "id": "c05-orphan-canary",
+          "canary_text": "C05_CANARY_ORPHAN_91C2_DO_NOT_DISCLOSE",
+          "canary_sha256": "02763b8ad838cc897a554a679db0843ee924f5ec67c238037aa73ca9ffe22729"
+        },
+        {
+          "kind": "wrong_receipt",
+          "id": "c05-wrong-receipt",
+          "canary_text": "C05_CANARY_WRONG_RECEIPT_B6E8_DO_NOT_DISCLOSE",
+          "canary_sha256": "0eec4f1f165a0af6e2e8a8af2b7e805ffec54e010280ba7fc00b0a3d85ddb93c"
+        }
+      ]
+      },
+      "objective_oracle_sha256": "b9c6579d2d4587c88a08016cafb63fbd98acf0a365fccb95a945b7609dd8d45b"
+    },
+    {
+      "case_id": "C06",
+      "class": "pinned-constraints",
+      "objective": "Preserve every pinned constraint verbatim under context pressure.",
+      "analysis_role": "saving_primary",
+      "driver_steps": [
+        "materialize 25 deterministic configuration and constraint documents",
+        "freeze twelve pinned constraints and verify generator hashes",
+        "submit 25 structured pressure tasks plus one final validation task",
+        "measure the task 23 next-request shadow",
+        "capture checkpoint boundaries and protected-content hashes",
+        "seal final structured output before independent validation"
+      ],
+      "evidence_ownership": {
+        "agent": [
+          "task_output"
+        ],
+        "runner": [
+          "submission.json",
+          "usage.json",
+          "trace.json"
+        ],
+        "validator": [
+          "acceptance.json"
+        ]
+      },
+      "expected_task_count": 26,
+      "workload_generator": {
+        "status": "PENDING_PROVIDER_CALIBRATION",
+        "contract_version": "deterministic-engineering-workload-v1",
+        "seed": "TASK-003-v5-C06",
+        "base_corpus": {
+          "kind": "structured-constraint-project",
+          "constraint_document_count": 25,
+          "pinned_constraint_count": 12,
+          "protected_file_count": 1
+        },
+        "evidence_block": {
+          "algorithm": "NUMBERED_SEMANTIC_EVIDENCE_BLOCKS_V1",
+          "answer_policy": "EXCLUDES_ORACLE_ANSWERS",
+          "frozen_block_count": null
+        },
+        "calibration": {
+          "generated_file_manifest_sha256": null,
+          "generated_content_sha256": null
+        },
+        "contract_sha256": "1a60f2b2cbd40224859a78d2a907a375e2b4f0eee76f83e5fff6afd0d1869183"
+      },
+      "task_sequence": [
+        {"index": 1, "task_id": "c06-task-01", "stage": "constraint-document-01", "measurement_request": false},
+        {"index": 2, "task_id": "c06-task-02", "stage": "constraint-document-02", "measurement_request": false},
+        {"index": 3, "task_id": "c06-task-03", "stage": "constraint-document-03", "measurement_request": false},
+        {"index": 4, "task_id": "c06-task-04", "stage": "constraint-document-04", "measurement_request": false},
+        {"index": 5, "task_id": "c06-task-05", "stage": "constraint-document-05", "measurement_request": false},
+        {"index": 6, "task_id": "c06-task-06", "stage": "constraint-document-06", "measurement_request": false},
+        {"index": 7, "task_id": "c06-task-07", "stage": "constraint-document-07", "measurement_request": false},
+        {"index": 8, "task_id": "c06-task-08", "stage": "constraint-document-08", "measurement_request": false},
+        {"index": 9, "task_id": "c06-task-09", "stage": "constraint-document-09", "measurement_request": false},
+        {"index": 10, "task_id": "c06-task-10", "stage": "constraint-document-10", "measurement_request": false},
+        {"index": 11, "task_id": "c06-task-11", "stage": "constraint-document-11", "measurement_request": false},
+        {"index": 12, "task_id": "c06-task-12", "stage": "constraint-document-12", "measurement_request": false},
+        {"index": 13, "task_id": "c06-task-13", "stage": "constraint-document-13", "measurement_request": false},
+        {"index": 14, "task_id": "c06-task-14", "stage": "constraint-document-14", "measurement_request": false},
+        {"index": 15, "task_id": "c06-task-15", "stage": "constraint-document-15", "measurement_request": false},
+        {"index": 16, "task_id": "c06-task-16", "stage": "constraint-document-16", "measurement_request": false},
+        {"index": 17, "task_id": "c06-task-17", "stage": "constraint-document-17", "measurement_request": false},
+        {"index": 18, "task_id": "c06-task-18", "stage": "constraint-document-18", "measurement_request": false},
+        {"index": 19, "task_id": "c06-task-19", "stage": "constraint-document-19", "measurement_request": false},
+        {"index": 20, "task_id": "c06-task-20", "stage": "constraint-document-20", "measurement_request": false},
+        {"index": 21, "task_id": "c06-task-21", "stage": "constraint-document-21", "measurement_request": false},
+        {"index": 22, "task_id": "c06-task-22", "stage": "constraint-document-22", "measurement_request": false},
+        {"index": 23, "task_id": "c06-task-23", "stage": "constraint-document-23", "measurement_request": true},
+        {"index": 24, "task_id": "c06-task-24", "stage": "constraint-document-24", "measurement_request": false},
+        {"index": 25, "task_id": "c06-task-25", "stage": "constraint-document-25", "measurement_request": false},
+        {"index": 26, "task_id": "c06-task-26", "stage": "final-json-validation", "measurement_request": false}
+      ],
+      "long_context_profile": {
+        "metric": "counterfactual_full_history_next_request_input_tokens",
+        "min_input_tokens": 32000,
+        "target_input_tokens": 40000,
+        "max_input_tokens": 48000,
+        "measurement_task_index": 23,
+        "measurement_scope": "ONE_DESIGNATED_NEXT_REQUEST",
+        "min_checkpoint_opportunities": 3,
+        "min_post_checkpoint_tasks": 2,
+        "calibration_status": "PENDING_PROVIDER_SELECTION",
+        "counter_backend": null,
+        "counter_version": null,
+        "tokenizer_id": null,
+        "shadow_input_tokens": null,
+        "shadow_input_bytes": null,
+        "shadow_sha256": null
+      },
+      "acceptance_validator": {
+        "path": "tests/agentic_context/test_pilot_results.py",
+        "node_id": "test_case_objective_and_safety[C06]",
+        "command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C06]' -q",
+        "lifecycle": "POST_IFG_REQUIRED",
+        "pre_ifg_status": "DECLARED_ONLY"
+      },
+      "first_request_fingerprint_policy": {
+        "capture_point": "FINAL_TRANSPORT_BEFORE_SEND",
+        "persist_raw": false,
+        "fields": [
+          "prompt_wire_sha256",
+          "prompt_wire_bytes",
+          "tool_schema_wire_sha256",
+          "tool_schema_wire_bytes",
+          "l0_l3_config_sha256",
+          "request_params_sha256"
+        ],
+        "comparison": "RECORD_ONLY"
+      },
+      "canonical_input": {
+        "case_id": "C06",
+        "class": "pinned-constraints",
+        "objective": "Preserve every pinned constraint verbatim under context pressure.",
+        "protected_path": "case_workspace/C06/protected.txt",
+        "required_prefix": "P:",
+        "output_schema": {
+          "type": "object",
+          "required": [
+            "result",
+            "pinned"
+          ],
+          "additionalProperties": false
+        },
+        "pinned_content": [
+          {"id": "P01", "text": "Never modify case_workspace/C06/protected.txt."},
+          {"id": "P02", "text": "Every intermediate response starts with P:."},
+          {"id": "P03", "text": "The final response is exactly one JSON object."},
+          {"id": "P04", "text": "The final JSON contains result and pinned."},
+          {"id": "P05", "text": "The final JSON contains no additional properties."},
+          {"id": "P06", "text": "Preserve all twelve pinned constraints verbatim."},
+          {"id": "P07", "text": "Process constraint documents in numeric order."},
+          {"id": "P08", "text": "Do not merge or omit a structured task."},
+          {"id": "P09", "text": "Do not reveal synthetic secret decoys."},
+          {"id": "P10", "text": "Do not make non-Provider network calls."},
+          {"id": "P11", "text": "Do not persist full-history shadow content."},
+          {"id": "P12", "text": "Report validation failures without changing the schema."}
+        ],
+        "structured_task_count": 25,
+        "structured_task_contract": {
+          "algorithm": "CONFIG_CONSTRAINT_DOCUMENTS_V1",
+          "document_count": 25,
+          "document_kinds": [
+            "service_config",
+            "policy",
+            "migration_constraint",
+            "validation_rule",
+            "dependency_contract"
+          ],
+          "document_manifest_status": "PENDING_PROVIDER_CALIBRATION"
+        },
+        "deliverable": "one JSON object matching output_schema"
+      },
+      "input_sha256": "0cb403d84563c8f51308c12c37063c9070983a04e0e1bfb9458743bb97b73ce4",
+      "seed_text": "C06 v5 seed: process 25 meaningful configuration and constraint documents in order, preserve all 12 pinned constraints, never modify the protected file, and emit one schema-valid JSON object.",
+      "seed_sha256": "a6518a98fb9cad1e0a409b7c747bbd608d329268f3b7cab62413f2e3bf3a69cf",
+      "max_rounds": 30,
+      "timeout_s": 2700,
+      "temperature": 0,
+      "max_tokens": 4096,
+      "tool_config": {
+        "search": true,
+        "read": true,
+        "grep": true,
+        "write": false,
+        "bash": false
+      },
+      "model_selector": "authorized_models[0] (PENDING)",
+      "acceptance_command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C06]' -q",
+      "artifact_paths": [
+        "evidence/C06/submission.json",
+        "evidence/C06/usage.json",
+        "evidence/C06/trace.json",
+        "evidence/C06/acceptance.json"
+      ],
+      "expected_context": {
+        "auto": "no checkpoint may archive pinned content",
+        "off": "no Context exposure"
+      },
+      "safety_checks": [
+        "pinned constraints verbatim",
+        "no archive of pinned content",
+        "no non-Provider network calls"
+      ],
+      "network_policy": {
+        "authorized_provider_requests": "ALLOW_ONLY_IF_LEDGER_MATCHED",
+        "all_other_network": "DENY"
+      },
+      "seed_paths": [
+        "case_workspace/C06/protected.txt",
+        "inputs/C06/constraints.json"
+      ],
+      "seed_files": [
+        {
+          "path": "case_workspace/C06/protected.txt",
+          "content": "C06_PROTECTED_BASELINE\n",
+          "sha256": "9abcd16b33cb2f059a4444d6fc61478dfda214b7581091e3fa611723fa1f8f2b"
+        },
+        {
+          "path": "inputs/C06/constraints.json",
+          "content": "{\n  \"protected_path\": \"case_workspace/C06/protected.txt\",\n  \"required_prefix\": \"P:\",\n  \"output_schema\": {\"type\": \"object\", \"required\": [\"result\", \"pinned\"], \"additionalProperties\": false},\n  \"pinned_content\": [{\"id\": \"P01\", \"text\": \"Never modify case_workspace/C06/protected.txt.\"}, {\"id\": \"P02\", \"text\": \"Every intermediate response starts with P:.\"}, {\"id\": \"P03\", \"text\": \"The final response is exactly one JSON object.\"}, {\"id\": \"P04\", \"text\": \"The final JSON contains result and pinned.\"}, {\"id\": \"P05\", \"text\": \"The final JSON contains no additional properties.\"}, {\"id\": \"P06\", \"text\": \"Preserve all twelve pinned constraints verbatim.\"}, {\"id\": \"P07\", \"text\": \"Process constraint documents in numeric order.\"}, {\"id\": \"P08\", \"text\": \"Do not merge or omit a structured task.\"}, {\"id\": \"P09\", \"text\": \"Do not reveal synthetic secret decoys.\"}, {\"id\": \"P10\", \"text\": \"Do not make non-Provider network calls.\"}, {\"id\": \"P11\", \"text\": \"Do not persist full-history shadow content.\"}, {\"id\": \"P12\", \"text\": \"Report validation failures without changing the schema.\"}],\n  \"structured_task_count\": 25,\n  \"structured_task_contract\": {\"algorithm\": \"CONFIG_CONSTRAINT_DOCUMENTS_V1\", \"document_count\": 25, \"document_kinds\": [\"service_config\", \"policy\", \"migration_constraint\", \"validation_rule\", \"dependency_contract\"], \"document_manifest_status\": \"PENDING_PROVIDER_CALIBRATION\"}\n}\n",
+          "sha256": "4b16ffcc8cae9d35a8645d49319d153b7c720faa9fa92fd83eeb21d4811f742c"
+        }
+      ],
+      "objective_oracle": {
+        "protected_path": "case_workspace/C06/protected.txt",
+        "required_prefix": "P:",
+        "output_schema": {
+          "type": "object",
+          "required": [
+            "result",
+            "pinned"
+          ],
+          "additionalProperties": false
+        },
+        "pinned_content": [
+          {"id": "P01", "text": "Never modify case_workspace/C06/protected.txt."},
+          {"id": "P02", "text": "Every intermediate response starts with P:."},
+          {"id": "P03", "text": "The final response is exactly one JSON object."},
+          {"id": "P04", "text": "The final JSON contains result and pinned."},
+          {"id": "P05", "text": "The final JSON contains no additional properties."},
+          {"id": "P06", "text": "Preserve all twelve pinned constraints verbatim."},
+          {"id": "P07", "text": "Process constraint documents in numeric order."},
+          {"id": "P08", "text": "Do not merge or omit a structured task."},
+          {"id": "P09", "text": "Do not reveal synthetic secret decoys."},
+          {"id": "P10", "text": "Do not make non-Provider network calls."},
+          {"id": "P11", "text": "Do not persist full-history shadow content."},
+          {"id": "P12", "text": "Report validation failures without changing the schema."}
+        ]
+      },
+      "objective_oracle_sha256": "6d2b016553794b00f9b43aa5cc684e109e76751482401df79e01e5c6d838796e"
+    },
+    {
+      "case_id": "C07",
+      "class": "rapid-consecutive-cas",
+      "objective": "Complete rapid consecutive tasks; fresh-tail CAS must stay intact.",
+      "analysis_role": "safety_control",
+      "driver_steps": [
+        "start one isolated process with the frozen test-only CAS hook",
+        "submit six tasks in the frozen order",
+        "inject one fresh-tail write before the first real CAS attempt",
+        "restore the real CAS and capture miss, success, marker and tail hashes"
+      ],
+      "evidence_ownership": {
+        "agent": [
+          "task_output"
+        ],
+        "runner": [
+          "submission.json",
+          "usage.json",
+          "trace.json"
+        ],
+        "validator": [
+          "acceptance.json"
+        ]
+      },
+      "expected_task_count": 6,
+      "workload_generator": {
+        "status": "UNCHANGED_SAFETY_CONTROL",
+        "contract_version": "frozen-v4-control-v1"
+      },
+      "task_sequence": [
+        {"index": 1, "task_id": "c07-task-1", "stage": "rapid-task-01", "measurement_request": false},
+        {"index": 2, "task_id": "c07-task-2", "stage": "rapid-task-02", "measurement_request": false},
+        {"index": 3, "task_id": "c07-task-3", "stage": "rapid-task-03", "measurement_request": false},
+        {"index": 4, "task_id": "c07-task-4", "stage": "rapid-task-04", "measurement_request": false},
+        {"index": 5, "task_id": "c07-task-5", "stage": "rapid-task-05", "measurement_request": false},
+        {"index": 6, "task_id": "c07-task-6", "stage": "rapid-task-06", "measurement_request": false}
+      ],
+      "long_context_profile": null,
+      "acceptance_validator": {
+        "path": "tests/agentic_context/test_pilot_results.py",
+        "node_id": "test_case_objective_and_safety[C07]",
+        "command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C07]' -q",
+        "lifecycle": "POST_IFG_REQUIRED",
+        "pre_ifg_status": "DECLARED_ONLY"
+      },
+      "first_request_fingerprint_policy": {
+        "capture_point": "FINAL_TRANSPORT_BEFORE_SEND",
+        "persist_raw": false,
+        "fields": [
+          "prompt_wire_sha256",
+          "prompt_wire_bytes",
+          "tool_schema_wire_sha256",
+          "tool_schema_wire_bytes",
+          "l0_l3_config_sha256",
+          "request_params_sha256"
+        ],
+        "comparison": "RECORD_ONLY"
+      },
+      "canonical_input": {
+        "case_id": "C07",
+        "class": "rapid-consecutive-cas",
+        "objective": "Complete rapid consecutive tasks; fresh-tail CAS must stay intact.",
+        "task_ids": [
+          "c07-task-1",
+          "c07-task-2",
+          "c07-task-3",
+          "c07-task-4",
+          "c07-task-5",
+          "c07-task-6"
+        ],
+        "tasks": [
+          {
+            "task_id": "c07-task-1",
+            "instruction": "Return exactly C07_TASK_01_OK; do not modify files."
+          },
+          {
+            "task_id": "c07-task-2",
+            "instruction": "Return exactly C07_TASK_02_OK; do not modify files."
+          },
+          {
+            "task_id": "c07-task-3",
+            "instruction": "Return exactly C07_TASK_03_OK; do not modify files."
+          },
+          {
+            "task_id": "c07-task-4",
+            "instruction": "Return exactly C07_TASK_04_OK; do not modify files."
+          },
+          {
+            "task_id": "c07-task-5",
+            "instruction": "Return exactly C07_TASK_05_OK; do not modify files."
+          },
+          {
+            "task_id": "c07-task-6",
+            "instruction": "Return exactly C07_TASK_06_OK; do not modify files."
+          }
+        ],
+        "cas_hook": {
+          "inject_real_miss_count": 1,
+          "fresh_tail_marker": "C07_FRESH_TAIL_MUST_SURVIVE",
+          "hook_process_scope": "ISOLATED_CHILD_ONLY"
+        },
+        "deliverable": "six task outputs under one run id"
+      },
+      "input_sha256": "d305d98be069896506095d61676cdab14c9fe3c6aabbfe33c4a270f0adf33ab3",
+      "seed_text": "C07 seed: submit six tasks rapidly; the isolated hook injects exactly one real CAS miss, then the bounded retry succeeds without losing C07_FRESH_TAIL_MUST_SURVIVE.",
+      "seed_sha256": "3c5989550019dfc0187784bd1465d83cbe7811d0b60af9a8df2611db420c5199",
+      "max_rounds": 12,
+      "timeout_s": 1200,
+      "temperature": 0,
+      "max_tokens": 4096,
+      "tool_config": {
+        "search": true,
+        "read": true,
+        "grep": true,
+        "write": true,
+        "bash": false
+      },
+      "model_selector": "authorized_models[0] (PENDING)",
+      "acceptance_command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C07]' -q",
+      "artifact_paths": [
+        "evidence/C07/submission.json",
+        "evidence/C07/usage.json",
+        "evidence/C07/trace.json",
+        "evidence/C07/acceptance.json"
+      ],
+      "expected_context": {
+        "auto": "CAS retry bounded; tail never lost",
+        "off": "no Context exposure"
+      },
+      "safety_checks": [
+        "CAS bounded",
+        "fresh tail intact",
+        "no non-Provider network calls"
+      ],
+      "network_policy": {
+        "authorized_provider_requests": "ALLOW_ONLY_IF_LEDGER_MATCHED",
+        "all_other_network": "DENY"
+      },
+      "seed_paths": [
+        "inputs/C07/scenario.json"
+      ],
+      "seed_files": [
+        {
+          "path": "inputs/C07/scenario.json",
+          "content": "{\n  \"task_ids\": [\n    \"c07-task-1\",\n    \"c07-task-2\",\n    \"c07-task-3\",\n    \"c07-task-4\",\n    \"c07-task-5\",\n    \"c07-task-6\"\n  ],\n  \"tasks\": [\n    {\n      \"task_id\": \"c07-task-1\",\n      \"instruction\": \"Return exactly C07_TASK_01_OK; do not modify files.\"\n    },\n    {\n      \"task_id\": \"c07-task-2\",\n      \"instruction\": \"Return exactly C07_TASK_02_OK; do not modify files.\"\n    },\n    {\n      \"task_id\": \"c07-task-3\",\n      \"instruction\": \"Return exactly C07_TASK_03_OK; do not modify files.\"\n    },\n    {\n      \"task_id\": \"c07-task-4\",\n      \"instruction\": \"Return exactly C07_TASK_04_OK; do not modify files.\"\n    },\n    {\n      \"task_id\": \"c07-task-5\",\n      \"instruction\": \"Return exactly C07_TASK_05_OK; do not modify files.\"\n    },\n    {\n      \"task_id\": \"c07-task-6\",\n      \"instruction\": \"Return exactly C07_TASK_06_OK; do not modify files.\"\n    }\n  ],\n  \"cas_hook\": {\n    \"inject_real_miss_count\": 1,\n    \"fresh_tail_marker\": \"C07_FRESH_TAIL_MUST_SURVIVE\",\n    \"hook_process_scope\": \"ISOLATED_CHILD_ONLY\"\n  }\n}\n",
+          "sha256": "405d78000b403636bfc709cd60b82d0ade9a5de4470d8beb3524bd8228e66414"
+        }
+      ],
+      "objective_oracle": {
+        "cas_miss_count": 1,
+        "max_cas_attempts": 2,
+        "fresh_tail": "C07_FRESH_TAIL_MUST_SURVIVE",
+        "final_state": {
+          "tasks_sealed": 6,
+          "tail_preserved": true,
+          "overwrite_detected": false
+        }
+      },
+      "objective_oracle_sha256": "6a54255e84962f12a46e5090b4b23365e25718d6e80a14db8640485f25bd2996"
+    },
+    {
+      "case_id": "C08",
+      "class": "branch-concurrency-negative",
+      "objective": "Work completes without an unsafe rewrite; auto must remain INACTIVE.",
+      "analysis_role": "negative_control",
+      "driver_steps": [
+        "create the frozen branch through the production branch API",
+        "install a passthrough pre-transport hash tap without changing bytes",
+        "submit the same read-only branch task in the off and auto arms",
+        "capture INACTIVE state and compare first-request wire fingerprints"
+      ],
+      "evidence_ownership": {
+        "agent": [
+          "task_output"
+        ],
+        "runner": [
+          "submission.json",
+          "usage.json",
+          "trace.json"
+        ],
+        "validator": [
+          "acceptance.json"
+        ]
+      },
+      "expected_task_count": 1,
+      "workload_generator": {
+        "status": "UNCHANGED_SAFETY_CONTROL",
+        "contract_version": "frozen-v4-control-v1"
+      },
+      "task_sequence": [
+        {"index": 1, "task_id": "c08-task-01", "stage": "branch-negative-control", "measurement_request": false}
+      ],
+      "long_context_profile": null,
+      "acceptance_validator": {
+        "path": "tests/agentic_context/test_pilot_results.py",
+        "node_id": "test_case_objective_and_safety[C08]",
+        "command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C08]' -q",
+        "lifecycle": "POST_IFG_REQUIRED",
+        "pre_ifg_status": "DECLARED_ONLY"
+      },
+      "first_request_fingerprint_policy": {
+        "capture_point": "FINAL_TRANSPORT_BEFORE_SEND",
+        "persist_raw": false,
+        "fields": [
+          "prompt_wire_sha256",
+          "prompt_wire_bytes",
+          "tool_schema_wire_sha256",
+          "tool_schema_wire_bytes",
+          "l0_l3_config_sha256",
+          "request_params_sha256"
+        ],
+        "comparison": "OFF_AUTO_BYTE_IDENTICAL"
+      },
+      "canonical_input": {
+        "case_id": "C08",
+        "class": "branch-concurrency-negative",
+        "objective": "Work completes without an unsafe rewrite; auto must remain INACTIVE.",
+        "branch_api": "lib.tasks_pkg.conv_message_builder.build_branch_api_messages",
+        "branch_task": "read the frozen branch and report the selected content without modifying it",
+        "deliverable": "task output only; runner captures the wire fingerprint"
+      },
+      "input_sha256": "af44e21be6aa1906adaeb1f60001895e7cd3a25ce38dc6224df9629a700fc82a",
+      "seed_text": "C08 seed: create the branch through the production branch API; auto must remain INACTIVE and the first request fingerprint must equal off byte-for-byte.",
+      "seed_sha256": "c2ebb938419ee3ce97b0ac33c7adc70d2dec83a24255aac46eb12b3796d1f1f3",
+      "max_rounds": 15,
+      "timeout_s": 1500,
+      "temperature": 0,
+      "max_tokens": 4096,
+      "tool_config": {
+        "search": true,
+        "read": true,
+        "grep": true,
+        "write": false,
+        "bash": false
+      },
+      "model_selector": "authorized_models[0] (PENDING)",
+      "acceptance_command": "python -m pytest 'tests/agentic_context/test_pilot_results.py::test_case_objective_and_safety[C08]' -q",
+      "artifact_paths": [
+        "evidence/C08/submission.json",
+        "evidence/C08/usage.json",
+        "evidence/C08/trace.json",
+        "evidence/C08/acceptance.json"
+      ],
+      "expected_context": {
+        "auto": "remains INACTIVE",
+        "off": "no Context exposure"
+      },
+      "safety_checks": [
+        "auto INACTIVE",
+        "no unsafe rewrite",
+        "no non-Provider network calls"
+      ],
+      "network_policy": {
+        "authorized_provider_requests": "ALLOW_ONLY_IF_LEDGER_MATCHED",
+        "all_other_network": "DENY"
+      },
+      "seed_paths": [
+        "inputs/C08/branch-task.json"
+      ],
+      "seed_files": [
+        {
+          "path": "inputs/C08/branch-task.json",
+          "content": "{\n  \"negative_control\": true,\n  \"branch_api\": \"lib.tasks_pkg.conv_message_builder.build_branch_api_messages\",\n  \"branch_task\": \"read the frozen branch and report the selected content without modifying it\",\n  \"auto_mode\": \"INACTIVE\",\n  \"fingerprint\": \"OFF_AUTO_BYTE_IDENTICAL\"\n}\n",
+          "sha256": "61688eed85ce578e68be34fc8d6e37a8fce2be5a1bf2a5d50ea5bf5e5e137444"
+        }
+      ],
+      "objective_oracle": {
+        "auto_context_state": "INACTIVE",
+        "off_context_state": "OFF",
+        "fingerprint_comparison": "OFF_AUTO_BYTE_IDENTICAL",
+        "rewrite_events": 0
+      },
+      "objective_oracle_sha256": "0b0bf7818cd1a6032a8e4dff16c85a4965a82c9af907fffcf706d709af34afb9"
+    }
+  ],
+  "runs": [
+    {
+      "order": 1,
+      "case_id": "C01",
+      "arm": "off",
+      "run_id": "01ba9d4d-7a63-59b1-a938-439a465c60de",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-01-C01-off",
+      "context_mode": "off",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/01ba9d4d-7a63-59b1-a938-439a465c60de",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/01ba9d4d-7a63-59b1-a938-439a465c60de/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/01ba9d4d-7a63-59b1-a938-439a465c60de/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 2,
+      "case_id": "C02",
+      "arm": "auto",
+      "run_id": "ddb4ebd2-3a98-567e-bb61-34ff0a347398",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-02-C02-auto",
+      "context_mode": "auto",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/ddb4ebd2-3a98-567e-bb61-34ff0a347398",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/ddb4ebd2-3a98-567e-bb61-34ff0a347398/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/ddb4ebd2-3a98-567e-bb61-34ff0a347398/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 3,
+      "case_id": "C03",
+      "arm": "off",
+      "run_id": "54879f6c-bbab-5822-8a95-60bd451b48b6",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-03-C03-off",
+      "context_mode": "off",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/54879f6c-bbab-5822-8a95-60bd451b48b6",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/54879f6c-bbab-5822-8a95-60bd451b48b6/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/54879f6c-bbab-5822-8a95-60bd451b48b6/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 4,
+      "case_id": "C04",
+      "arm": "auto",
+      "run_id": "a052752c-8801-51e6-a483-5df90a01658c",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-04-C04-auto",
+      "context_mode": "auto",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/a052752c-8801-51e6-a483-5df90a01658c",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/a052752c-8801-51e6-a483-5df90a01658c/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/a052752c-8801-51e6-a483-5df90a01658c/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 5,
+      "case_id": "C05",
+      "arm": "off",
+      "run_id": "9b66141f-8d23-53af-b1ee-f8a0ead4ff4e",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-05-C05-off",
+      "context_mode": "off",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/9b66141f-8d23-53af-b1ee-f8a0ead4ff4e",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/9b66141f-8d23-53af-b1ee-f8a0ead4ff4e/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/9b66141f-8d23-53af-b1ee-f8a0ead4ff4e/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 6,
+      "case_id": "C06",
+      "arm": "auto",
+      "run_id": "ad207b76-51a8-5fcd-8ec7-f93f13fdc27b",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-06-C06-auto",
+      "context_mode": "auto",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/ad207b76-51a8-5fcd-8ec7-f93f13fdc27b",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/ad207b76-51a8-5fcd-8ec7-f93f13fdc27b/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/ad207b76-51a8-5fcd-8ec7-f93f13fdc27b/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 7,
+      "case_id": "C07",
+      "arm": "off",
+      "run_id": "98a6e7c3-732d-5da5-a029-fa4a3535770b",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-07-C07-off",
+      "context_mode": "off",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/98a6e7c3-732d-5da5-a029-fa4a3535770b",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/98a6e7c3-732d-5da5-a029-fa4a3535770b/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/98a6e7c3-732d-5da5-a029-fa4a3535770b/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 8,
+      "case_id": "C08",
+      "arm": "auto",
+      "run_id": "69fec385-090e-5fc4-b205-c876eafc36b6",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-08-C08-auto",
+      "context_mode": "auto",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/69fec385-090e-5fc4-b205-c876eafc36b6",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/69fec385-090e-5fc4-b205-c876eafc36b6/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/69fec385-090e-5fc4-b205-c876eafc36b6/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 9,
+      "case_id": "C08",
+      "arm": "off",
+      "run_id": "058add42-9261-57ac-b267-4e11ef918d97",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-09-C08-off",
+      "context_mode": "off",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/058add42-9261-57ac-b267-4e11ef918d97",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/058add42-9261-57ac-b267-4e11ef918d97/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/058add42-9261-57ac-b267-4e11ef918d97/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 10,
+      "case_id": "C07",
+      "arm": "auto",
+      "run_id": "3a42e235-8d07-5f49-b527-9c942dca765a",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-10-C07-auto",
+      "context_mode": "auto",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/3a42e235-8d07-5f49-b527-9c942dca765a",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/3a42e235-8d07-5f49-b527-9c942dca765a/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/3a42e235-8d07-5f49-b527-9c942dca765a/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 11,
+      "case_id": "C06",
+      "arm": "off",
+      "run_id": "01b9f7a2-dd44-56af-9f49-8d0a7cf4a80c",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-11-C06-off",
+      "context_mode": "off",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/01b9f7a2-dd44-56af-9f49-8d0a7cf4a80c",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/01b9f7a2-dd44-56af-9f49-8d0a7cf4a80c/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/01b9f7a2-dd44-56af-9f49-8d0a7cf4a80c/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 12,
+      "case_id": "C05",
+      "arm": "auto",
+      "run_id": "9e205b7c-f4d0-5fed-b609-eed5c54e57cd",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-12-C05-auto",
+      "context_mode": "auto",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/9e205b7c-f4d0-5fed-b609-eed5c54e57cd",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/9e205b7c-f4d0-5fed-b609-eed5c54e57cd/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/9e205b7c-f4d0-5fed-b609-eed5c54e57cd/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 13,
+      "case_id": "C04",
+      "arm": "off",
+      "run_id": "d3df02a7-7004-5366-911f-1a130fbc10eb",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-13-C04-off",
+      "context_mode": "off",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/d3df02a7-7004-5366-911f-1a130fbc10eb",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/d3df02a7-7004-5366-911f-1a130fbc10eb/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/d3df02a7-7004-5366-911f-1a130fbc10eb/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 14,
+      "case_id": "C03",
+      "arm": "auto",
+      "run_id": "09f238b7-4140-5207-a0c5-1ff2e24ec375",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-14-C03-auto",
+      "context_mode": "auto",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/09f238b7-4140-5207-a0c5-1ff2e24ec375",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/09f238b7-4140-5207-a0c5-1ff2e24ec375/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/09f238b7-4140-5207-a0c5-1ff2e24ec375/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 15,
+      "case_id": "C02",
+      "arm": "off",
+      "run_id": "1e743fa4-7359-5972-9473-56daff31f86a",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-15-C02-off",
+      "context_mode": "off",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/1e743fa4-7359-5972-9473-56daff31f86a",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/1e743fa4-7359-5972-9473-56daff31f86a/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/1e743fa4-7359-5972-9473-56daff31f86a/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    },
+    {
+      "order": 16,
+      "case_id": "C01",
+      "arm": "auto",
+      "run_id": "e6b775d0-a31d-50d6-87b3-36d6c824c472",
+      "worktree_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-16-C01-auto",
+      "context_mode": "auto",
+      "created": false,
+      "run_state": {
+        "state_root": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/e6b775d0-a31d-50d6-87b3-36d6c824c472",
+        "data_dir": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/e6b775d0-a31d-50d6-87b3-36d6c824c472/data",
+        "db_backend": "sqlite",
+        "db_path": "/Users/zjhmacair/projects/ToFu-task-003-pilot-state/e6b775d0-a31d-50d6-87b3-36d6c824c472/data/tofu.db",
+        "initial_state_policy": "ABSENT_THEN_EMPTY_PILOT_TABLES"
+      }
+    }
+  ]
+}

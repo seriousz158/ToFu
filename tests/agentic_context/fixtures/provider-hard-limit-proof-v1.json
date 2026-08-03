@@ -1,0 +1,75 @@
+{
+  "schema_version": "provider-hard-limit-proof-v1",
+  "status": "PENDING",
+  "frozen_at": "2026-08-03T00:00:00+08:00",
+  "budget_authorization_id": "a670300f-1019-4fb5-b315-3fa855d9daf9",
+  "evidence": {
+    "official_artifacts": [],
+    "artifact_sha256": [],
+    "proof_hash": null,
+    "verified_at": null,
+    "hard_rejection_behavior": null,
+    "traffic_isolation": null,
+    "over_limit_request_charged_zero": null,
+    "observation_method": null
+  },
+  "provider_request_ledger": {
+    "source_type": null,
+    "official_endpoint_or_export_id": null,
+    "retrieval_command_template": null,
+    "authorization_scope_id": null,
+    "correlation_method": null,
+    "required_fields": [
+      "request_id",
+      "request_time",
+      "actual_model",
+      "status",
+      "input_tokens",
+      "output_tokens",
+      "cache_read_tokens",
+      "cache_write_tokens",
+      "reasoning_tokens",
+      "charge_status"
+    ],
+    "pagination_rule": null,
+    "settlement_timeout_s": null,
+    "zero_charge_failure_encoding": null,
+    "evidence_sha256": null
+  },
+  "provider_model_capability": {
+    "minimum_context_window_tokens": 64000,
+    "models": [],
+    "evidence_sha256": null
+  },
+  "currency_and_cap": {
+    "native_currency": null,
+    "hard_cap_native": null,
+    "exchange_rate": null,
+    "exchange_rate_source": null,
+    "exchange_rate_frozen_at": null,
+    "exchange_rate_source_hash": null,
+    "derived_cap_cny": null,
+    "derived_cap_cny_le_authorized_cap": null
+  },
+  "lane_coverage": {
+    "main_streaming": null,
+    "non_streaming": null,
+    "transport_retry": null,
+    "slot_rotation": null,
+    "explicit_fallback": null,
+    "floor_retry": null,
+    "l2_summary": null,
+    "l3_reactive": null,
+    "advanced_summary": null,
+    "memory_prefetch": null,
+    "profile_consolidation": null,
+    "project_summary": null
+  },
+  "notes": [
+    "PENDING: no official Provider request ledger, >=64k model/tokenizer capability, price snapshot, or hard-limit proof exists yet; ledger capability must be verified before Provider selection and six-field authorization.",
+    "A warning, post-response check, reserve_for_task, maxBudgetUsd, Langfuse, estimate, or fuzzy time window is NOT official request evidence.",
+    "bound to v5 budget_authorization_id a670300f-1019-4fb5-b315-3fa855d9daf9; every pre-v5 ID is SUPERSEDED and must be rejected.",
+    "No credential values are present in this fixture.",
+    "paid dispatch stays 0 until all nulls are replaced with verified evidence."
+  ]
+}

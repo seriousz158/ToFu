@@ -132,6 +132,22 @@ def _install_shim_for_collection():
     # test process — they run live LLM polls + web searches against the
     # shared DB, stealing CPU/IO and making timing-sensitive tests flaky.
     _os.environ.setdefault('TOFU_DISABLE_SCHEDULER', '1')
+    # Daily-report scheduler is NOT gated by TOFU_DISABLE_SCHEDULER in
+    # production: lib/daily_report/scheduler.start_report_scheduler() starts
+    # unconditionally and routes.register_all calls it at app registration.
+    # A live daily-report-scheduler thread writes logs/app.log ~60s after
+    # import (its loop sleeps 60s then backfills), which deterministically
+    # breaks the off-byte project_state fail-closed snapshots. For the test
+    # process only, replace the facade entry with a no-op when the env gate
+    # is enabled; non-test environments are untouched.
+    if _os.environ.get('TOFU_DISABLE_SCHEDULER', '').lower() in ('1', 'true', 'yes'):
+        try:
+            import lib.daily_report as _daily_report
+            _daily_report.start_report_scheduler = lambda: None
+        except Exception as _sched_e:
+            import sys as _sys
+            _sys.stderr.write(
+                f'[conftest] daily-report scheduler disable failed: {_sched_e}\n')
     try:
         import server  # noqa: F401 — side-effect: installs Flask→Quart shim
     except Exception as _e:  # never block collection on the shim probe
